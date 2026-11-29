@@ -7,16 +7,17 @@ import { createRng } from './random.js';
 import {
   GROUND_Y,
   CHASM,
-  TOWER_STAR,
-  BASKET,
-  BRIDGE_TARGET,
-  SCORE,
+  TARGET,
+  KEEP,
   WORLD_WIDTH,
 } from './config.js';
-import { makeBall } from './parts.js';
+import { makeBall, makePin, makeTruss } from './parts.js';
+import { createChallenges, checkChallenges, challengesDoneCount } from './challenges.js';
+
+export { checkChallenges, challengesDoneCount };
 
 export function createWorld(seed = 1) {
-  return {
+  const world = {
     seed,
     rng: createRng(seed),
     time: 0,
@@ -38,15 +39,31 @@ export function createWorld(seed = 1) {
     shake: 0,
     score: 0,
     partsBuilt: 0,
-    challenges: {
-      tower: { name: 'Tower', done: false, hint: 'Touch the golden star' },
-      bridge: { name: 'Bridge', done: false, hint: 'Roll the test ball across' },
-      basket: { name: 'Basket', done: false, hint: 'Land a ball in the basket' },
-    },
+    challenges: createChallenges(),
     banner: null,
     bannerUntil: 0,
     testBall: null,
   };
+  buildKeep(world);
+  hangTarget(world);
+  return world;
+}
+
+// The Keep: a braced truss tower on the far bank, the Demolition
+// challenge's target. A truss stands on its own in RUN mode until the
+// player knocks it down, and the part is tagged keep:true so Clear never
+// removes it.
+function buildKeep(world) {
+  const keep = makeTruss(world, KEEP.x, KEEP.levels, 'keep', 'the Keep');
+  keep.keep = true;
+}
+
+// The Bullseye target hangs from a pin in the sky, left of the basket.
+// The pin is a real anchor point; the ring itself is drawn fixed under it
+// in render.js, so the target never drifts and stays a fair shot.
+function hangTarget(world) {
+  const pin = makePin(world, TARGET.x, TARGET.y - 90);
+  pin.keep = true;
 }
 
 // A fresh scene: the chasm, the star, the basket, and nothing built yet.
@@ -69,71 +86,19 @@ export function spawnTestBall(world) {
   return ball;
 }
 
-function highestBuiltPoint(world) {
-  let top = Infinity;
-  for (const p of world.points) {
-    if (p.invMass === 0) continue;
-    if (p.y < top) top = p.y;
-  }
-  return top;
-}
-
-function ballInBasket(world) {
-  for (const c of world.circles) {
-    if (c.kind !== 'ball') continue;
-    if (
-      c.x > BASKET.x - BASKET.width / 2 &&
-      c.x < BASKET.x + BASKET.width / 2 &&
-      c.y > BASKET.y - 10 &&
-      c.y < BASKET.y + BASKET.height
-    ) {
-      return true;
-    }
-  }
-  return false;
-}
-
-function testBallCrossed(world) {
-  const ball = world.testBall?.circles[0];
-  if (!ball || ball.gone) return false;
-  return ball.x > BRIDGE_TARGET.x0 && ball.y > GROUND_Y - 80;
-}
-
-// Checked every step while running. A finished challenge pays points once
-// and raises a banner, so the player sees the result of their construction.
-export function checkChallenges(world) {
-  const done = [];
-  const ch = world.challenges;
-  if (!ch.tower.done && highestBuiltPoint(world) <= TOWER_STAR.y + TOWER_STAR.radius) {
-    ch.tower.done = true;
-    world.score += SCORE.tower;
-    showBanner(world, 'TOWER COMPLETE! Your tower touched the golden star  +300');
-    done.push('tower');
-  }
-  if (!ch.bridge.done && testBallCrossed(world)) {
-    ch.bridge.done = true;
-    world.score += SCORE.bridge;
-    showBanner(world, 'BRIDGE COMPLETE! The test ball rolled across the chasm  +300');
-    done.push('bridge');
-  }
-  if (!ch.basket.done && ballInBasket(world)) {
-    ch.basket.done = true;
-    world.score += SCORE.basket;
-    showBanner(world, 'BASKET! Nothing but net  +300');
-    done.push('basket');
-  }
-  return done;
-}
-
-export function challengesDoneCount(world) {
-  return Object.values(world.challenges).filter((c) => c.done).length;
-}
-
 export function clearPlayerParts(world) {
-  world.points = [];
-  world.links = [];
-  world.circles = [];
-  world.parts = [];
+  // The Keep and the target pin stay: only the player's own work goes.
+  const keepPoints = new Set();
+  const keepCircles = new Set();
+  for (const part of world.parts) {
+    if (!part.keep) continue;
+    for (const p of part.points) keepPoints.add(p);
+    for (const c of part.circles) keepCircles.add(c);
+  }
+  world.points = world.points.filter((p) => keepPoints.has(p));
+  world.links = world.links.filter((l) => keepPoints.has(l.a) && keepPoints.has(l.b));
+  world.circles = world.circles.filter((c) => keepCircles.has(c));
+  world.parts = world.parts.filter((p) => p.keep);
   world.particles = [];
   world.testBall = null;
   world.score = 0;

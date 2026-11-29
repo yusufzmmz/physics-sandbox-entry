@@ -11,10 +11,12 @@ import {
   TOOLBAR_HEIGHT,
   TOWER_STAR,
   BASKET,
+  TARGET,
   CHASM,
   PALETTE,
   TOOLS,
 } from './config.js';
+import { snapPoint } from './input.js';
 
 function roundRect(ctx, x, y, w, h, r) {
   ctx.beginPath();
@@ -33,6 +35,33 @@ function drawSky(ctx, world) {
   g.addColorStop(1, '#c9d6c2');
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
+  // A low sun on the right, above the Keep, so the wide sky never reads
+  // empty. It sits clear of the title, the toggles line and the star.
+  const sunG = ctx.createRadialGradient(880, 250, 8, 880, 250, 90);
+  sunG.addColorStop(0, 'rgba(255, 217, 74, 0.95)');
+  sunG.addColorStop(0.35, 'rgba(255, 217, 74, 0.45)');
+  sunG.addColorStop(1, 'rgba(255, 217, 74, 0)');
+  ctx.fillStyle = sunG;
+  ctx.fillRect(780, 150, 200, 200);
+  ctx.fillStyle = PALETTE.sun;
+  ctx.beginPath();
+  ctx.arc(880, 250, 26, 0, Math.PI * 2);
+  ctx.fill();
+  // Three birds, fixed so a screenshot scene is stable.
+  ctx.strokeStyle = 'rgba(29, 43, 74, 0.55)';
+  ctx.lineWidth = 2;
+  ctx.lineCap = 'round';
+  for (const b of [
+    { x: 420, y: 150 },
+    { x: 470, y: 128 },
+    { x: 760, y: 130 },
+  ]) {
+    ctx.beginPath();
+    ctx.moveTo(b.x - 10, b.y);
+    ctx.quadraticCurveTo(b.x - 3, b.y - 7, b.x, b.y);
+    ctx.quadraticCurveTo(b.x + 3, b.y - 7, b.x + 10, b.y);
+    ctx.stroke();
+  }
   // Drifting clouds, fixed so a screenshot scene is stable.
   ctx.fillStyle = 'rgba(255,255,255,0.12)';
   const clouds = [
@@ -66,6 +95,26 @@ function drawGround(ctx, world) {
     ctx.fillStyle = 'rgba(0,0,0,0.18)';
     for (let x = seg.x0 + 14; x < seg.x1; x += 46) {
       ctx.fillRect(x, seg.y + 22, 22, 4);
+    }
+    // Grass tufts along the top edge and dirt speckles below it.
+    ctx.strokeStyle = '#5d7a3f';
+    ctx.lineWidth = 2;
+    ctx.lineCap = 'round';
+    for (let x = seg.x0 + 26; x < seg.x1 - 10; x += 74) {
+      ctx.beginPath();
+      ctx.moveTo(x, seg.y + 2);
+      ctx.lineTo(x - 4, seg.y - 9);
+      ctx.moveTo(x + 3, seg.y + 2);
+      ctx.lineTo(x + 3, seg.y - 11);
+      ctx.moveTo(x + 6, seg.y + 2);
+      ctx.lineTo(x + 10, seg.y - 8);
+      ctx.stroke();
+    }
+    ctx.fillStyle = 'rgba(0,0,0,0.16)';
+    for (let x = seg.x0 + 34; x < seg.x1 - 10; x += 58) {
+      ctx.beginPath();
+      ctx.arc(x, seg.y + 44, 3, 0, Math.PI * 2);
+      ctx.fill();
     }
   }
   // The chasm: dark water far below, so the gap reads as danger.
@@ -131,6 +180,34 @@ function drawBasket(ctx, world) {
   ctx.fillText('BASKET', b.x, b.y + b.height + 18);
 }
 
+function drawTarget(ctx, world) {
+  const t = TARGET;
+  // The rope from the pin above down to the ring.
+  ctx.strokeStyle = PALETTE.rope;
+  ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  ctx.moveTo(t.x, t.y - 90);
+  ctx.lineTo(t.x, t.y - t.radius);
+  ctx.stroke();
+  // Concentric rings: red, white, red bullseye.
+  const rings = [
+    { r: t.radius, color: PALETTE.targetRed },
+    { r: t.radius * 0.66, color: PALETTE.targetWhite },
+    { r: t.radius * 0.33, color: PALETTE.targetRed },
+  ];
+  for (const ring of rings) {
+    ctx.fillStyle = ring.color;
+    ctx.beginPath();
+    ctx.arc(t.x, t.y, ring.r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.fillStyle = PALETTE.text;
+  ctx.font = 'bold 13px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('TARGET', t.x, t.y + t.radius + 18);
+  void world;
+}
+
 function beamColor(link) {
   if (link.kind === 'steel') return link.strain > 0.55 ? '#ff6a4d' : PALETTE.steel;
   if (link.kind === 'wood') return link.strain > 0.55 ? '#ff5340' : PALETTE.wood;
@@ -154,6 +231,16 @@ function drawParts(ctx, world) {
     ctx.lineTo(b.x, b.y);
     ctx.stroke();
     ctx.shadowBlur = 0;
+    // A wood beam carries a grain line down its middle, so the material
+    // reads as planks rather than a flat bar.
+    if (link.kind === 'wood') {
+      ctx.strokeStyle = 'rgba(125, 84, 38, 0.7)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(a.x, a.y);
+      ctx.lineTo(b.x, b.y);
+      ctx.stroke();
+    }
     // Hot strain ticks along a beam about to snap.
     if (link.strain > 0.7) {
       ctx.fillStyle = '#ff2e1a';
@@ -269,13 +356,15 @@ function drawGhost(ctx, ui) {
   ctx.lineWidth = 3;
   ctx.setLineDash([8, 6]);
   if (tool.kind === 'beam' || tool.kind === 'rope') {
+    // The ghost shows the snapped endpoint, so what you see is what you get.
+    const end = snapPoint(ui.dragStart, ui.mouse, ui.shiftHeld);
     ctx.beginPath();
     ctx.moveTo(ui.dragStart.x, ui.dragStart.y);
-    ctx.lineTo(ui.mouse.x, ui.mouse.y);
+    ctx.lineTo(end.x, end.y);
     ctx.stroke();
     ctx.beginPath();
     ctx.arc(ui.dragStart.x, ui.dragStart.y, 6, 0, Math.PI * 2);
-    ctx.arc(ui.mouse.x, ui.mouse.y, 6, 0, Math.PI * 2);
+    ctx.arc(end.x, end.y, 6, 0, Math.PI * 2);
     ctx.fill();
   } else if (tool.kind === 'wheel' || tool.kind === 'ball' || tool.kind === 'bomb') {
     const r = tool.kind === 'wheel' ? 22 : tool.kind === 'ball' ? 15 : 16;
@@ -418,7 +507,7 @@ function drawHud(ctx, world, ui) {
   const panelX = WORLD_WIDTH - 268;
   const panelY = TOOLBAR_HEIGHT + 12;
   ctx.fillStyle = 'rgba(16, 22, 36, 0.78)';
-  roundRect(ctx, panelX, panelY, 252, 96, 10);
+  roundRect(ctx, panelX, panelY, 252, 136, 10);
   ctx.fill();
   ctx.font = 'bold 13px sans-serif';
   ctx.fillStyle = PALETTE.text;
@@ -459,7 +548,7 @@ function drawHud(ctx, world, ui) {
     ctx.fillStyle = PALETTE.banner;
     ctx.shadowColor = 'rgba(0,0,0,0.6)';
     ctx.shadowBlur = 8;
-    ctx.fillText(world.banner, WORLD_WIDTH / 2, 150);
+    ctx.fillText(world.banner, WORLD_WIDTH / 2, 210);
     ctx.shadowBlur = 0;
     ctx.globalAlpha = 1;
   }
@@ -482,6 +571,7 @@ export function render(ctx, world, ui) {
   drawGround(ctx, world);
   drawStar(ctx, world);
   drawBasket(ctx, world);
+  drawTarget(ctx, world);
   drawParts(ctx, world);
   drawGhost(ctx, ui);
   ctx.restore();

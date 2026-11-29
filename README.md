@@ -46,17 +46,21 @@ tumble and crush what they land on, bombs throw everything nearby.
 - **Tower** — build a tower that touches the golden star.
 - **Bridge** — span the chasm, then roll the test ball across to the far bank.
 - **Basket** — launch a ball into the basket.
+- **Demolition** — topple the Keep, the braced truss tower on the far bank.
+- **Bullseye** — hit the hanging target ring with a ball.
 
-Each finished challenge pays 300 points and raises a banner.
+Each finished challenge pays 300 points and raises a banner. Hold `Shift`
+while dragging a beam or rope to snap it to 15° — precise placement for
+towers and bridges that have to stand.
 
 ## Screenshots
 
 Four renders of the game's own code, taken in headless Chrome:
 
-1. `1-cover.jpg` — a crane lifts a crate on a rope beside a tower (`?shot=build&seed=1`)
-2. `2-collapse.jpg` — a wrecking ball smashes a crate tower (`?shot=collapse&seed=1`)
+1. `1-cover.jpg` — a crane lifts a crate on a rope beside a tower touching the star, Tower challenge complete (`?shot=build&seed=1`)
+2. `2-collapse.jpg` — a wrecking ball smashes a truss tower mid-collapse (`?shot=collapse&seed=1`)
 3. `3-flight.jpg` — a two-wheeled cart sails over the chasm (`?shot=flight&seed=1`)
-4. `4-build.jpg` — a half-built bridge with a ghost beam mid-drag (`?shot=toolbar&seed=1`)
+4. `4-build.jpg` — a half-built suspension bridge with a ghost beam mid-drag (`?shot=toolbar&seed=1`)
 
 Any scene can be re-rendered deterministically with its `?shot=` query.
 
@@ -78,10 +82,11 @@ game/
     config.js       constants: gravity, tools, palette, challenge geometry
     random.js       seeded RNG (mulberry32) for deterministic scenes
     physics.js      Verlet points, sticks, ropes, circles, collisions, bombs
-    parts.js        part factories: beams, ropes, wheels, balls, crates, bombs, pins
-    world.js        world state, ground, challenges, score
+    parts.js        part factories: beams, ropes, wheels, balls, crates, bombs, pins, truss towers
+    world.js        world state, ground, the Keep, the hanging target
+    challenges.js   the five challenges: definitions and their checkers
     render.js       canvas drawing: materials, strain glow, toolbar, HUD
-    input.js        mouse tools, drag placement, keyboard shortcuts
+    input.js        mouse tools, drag placement, Shift angle snap, keyboard shortcuts
     game.js         game loop, build/run modes, screenshot playback
     audio.js        synthesized WebAudio: thuds, snaps, booms, ambience
     shots.js        deterministic scenes for the four screenshots

@@ -106,7 +106,7 @@ export function stepPhysics(world) {
       if (link.broken) continue;
       solveLink(link, world);
     }
-    for (const c of circles) collideCircleGround(c, ground);
+    for (const c of circles) collideCircleGround(c, ground, world, iter);
     for (const p of points) collidePointGround(p, ground);
     collideCircles(circles);
     collidePointsWithCircles(points, circles);
@@ -184,7 +184,7 @@ function collidePointGround(p, ground) {
   if (p.y < p.radius) p.y = p.radius;
 }
 
-function collideCircleGround(c, ground) {
+function collideCircleGround(c, ground, world, iter) {
   if (c.invMass === 0) return;
   const gy = groundHeightAt(ground, c.x);
   if (c.y + c.radius > gy) {
@@ -194,6 +194,9 @@ function collideCircleGround(c, ground) {
     c.py = c.y + impact * c.restitution;
     c.px = c.x - vx * GROUND_FRICTION;
     if (c.kind === 'wheel') c.rolling = vx;
+    // A hard landing kicks up dust, so weight reads on screen. Only the
+    // first constraint pass of the step counts, or one landing puffs twelve.
+    if (world && iter === 0 && impact > 4) spawnDust(world, c.x, gy - 2, Math.min(10, Math.round(impact)));
   }
   if (c.x - c.radius < 0) {
     c.x = c.radius;
@@ -247,6 +250,21 @@ function collidePointsWithCircles(points, circles) {
       p.x += dx * push;
       p.y += dy * push;
     }
+  }
+}
+
+function spawnDust(world, x, y, count) {
+  for (let i = 0; i < count; i++) {
+    world.particles.push({
+      x: x + (world.rng() - 0.5) * 24,
+      y: y - world.rng() * 4,
+      vx: (world.rng() - 0.5) * 2.4,
+      vy: -world.rng() * 1.6,
+      life: 14 + world.rng() * 14,
+      maxLife: 28,
+      size: 2 + world.rng() * 3,
+      color: '#c9b18a',
+    });
   }
 }
 

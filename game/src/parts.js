@@ -29,6 +29,53 @@ function addCircles(world, circles) {
   return circles;
 }
 
+// Join two existing points with a stick, e.g. a rope to a crate it carries,
+// or a brace between two crates of the Keep. The link belongs to no part.
+export function linkPoints(world, a, b, kind = 'wood') {
+  const link = createLink(a, b, kind);
+  world.links.push(link);
+  return link;
+}
+
+// A truss tower: two posts, a horizontal at every storey and one diagonal
+// per storey, all sharing points, so the frame stands on its own in RUN
+// mode until something knocks it down. Unlike a stack of loose crates,
+// every link has a real rest length and no two points share a spot, so
+// nothing snaps or sinks on its own.
+export function makeTruss(world, x, levels, kind = 'truss', label = 'truss tower', material = 'wood', diagonalStoreys = null) {
+  const w = 46;
+  const h = 46;
+  const baseY = 648; // the base row sits on the ground
+  const left = [];
+  const right = [];
+  const points = [];
+  for (let k = 0; k <= levels; k++) {
+    const y = baseY - h * k;
+    const l = createPoint(x - w / 2, y);
+    const r = createPoint(x + w / 2, y);
+    left.push(l);
+    right.push(r);
+    points.push(l, r);
+  }
+  const links = [];
+  for (let k = 0; k < levels; k++) {
+    links.push(createLink(left[k], left[k + 1], material));
+    links.push(createLink(right[k], right[k + 1], material));
+    links.push(createLink(left[k], right[k], material));
+    // One diagonal per storey, alternating direction, triangulates the bay.
+    // A caller may list only some storeys: the rest rack and shear, so a
+    // tower built that way topples when it is hit instead of standing firm.
+    if (diagonalStoreys === null || diagonalStoreys.includes(k)) {
+      if (k % 2 === 0) links.push(createLink(left[k], right[k + 1], material));
+      else links.push(createLink(right[k], left[k + 1], material));
+    }
+  }
+  links.push(createLink(left[levels], right[levels], material));
+  addPoints(world, points);
+  addLinks(world, links);
+  return registerPart(world, kind, label, points, links, []);
+}
+
 // A beam is two points joined by one stick. Drag from one end to the other.
 export function makeBeam(world, x1, y1, x2, y2, material) {
   const a = createPoint(x1, y1);

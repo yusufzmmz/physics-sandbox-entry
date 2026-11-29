@@ -26,6 +26,7 @@ export function createUi(world) {
     mouse: { x: 0, y: 0, down: false },
     dragging: false,
     dragStart: null,
+    shiftHeld: false,
     grabbed: null,
     grabbedPoint: null,
   };
@@ -39,6 +40,19 @@ function canvasPos(canvas, event) {
     x: (event.clientX - rect.left) * scaleX,
     y: (event.clientY - rect.top) * scaleY,
   };
+}
+
+// With Shift held, a beam or rope snaps to the nearest 15 degrees, so the
+// player can place precisely instead of eyeballing an angle.
+export function snapPoint(from, to, shiftHeld) {
+  if (!shiftHeld) return to;
+  const dx = to.x - from.x;
+  const dy = to.y - from.y;
+  const len = Math.hypot(dx, dy);
+  if (len < 1) return to;
+  const step = Math.PI / 12;
+  const angle = Math.round(Math.atan2(dy, dx) / step) * step;
+  return { x: from.x + Math.cos(angle) * len, y: from.y + Math.sin(angle) * len };
 }
 
 function inToolbar(y) {
@@ -59,6 +73,7 @@ export function attachInput(canvas, ui, game) {
   canvas.addEventListener('mousedown', (event) => {
     const pos = canvasPos(canvas, event);
     ui.mouse = { ...pos, down: true };
+    ui.shiftHeld = event.shiftKey;
     if (inToolbar(pos.y)) {
       const index = toolbarToolAt(pos.x);
       if (index !== null) ui.tool = TOOLS[index];
@@ -101,6 +116,7 @@ export function attachInput(canvas, ui, game) {
 
   canvas.addEventListener('mousemove', (event) => {
     const pos = canvasPos(canvas, event);
+    ui.shiftHeld = event.shiftKey;
     ui.mouse = { ...pos, down: ui.mouse.down };
     if (ui.grabbed && ui.grabbedPoint) {
       const p = ui.grabbedPoint;
@@ -187,13 +203,14 @@ function nearestPointOf(part, x, y) {
 
 function finishDrag(ui, from, to) {
   const world = ui.world;
-  const dist = Math.hypot(to.x - from.x, to.y - from.y);
+  const end = snapPoint(from, to, ui.shiftHeld);
+  const dist = Math.hypot(end.x - from.x, end.y - from.y);
   if (dist < 12) return;
   if (ui.tool.kind === 'beam') {
-    makeBeam(world, from.x, from.y, to.x, to.y, ui.tool.material);
+    makeBeam(world, from.x, from.y, end.x, end.y, ui.tool.material);
     world.partsBuilt += 1;
   } else if (ui.tool.kind === 'rope') {
-    makeRope(world, from.x, from.y, to.x, to.y);
+    makeRope(world, from.x, from.y, end.x, end.y);
     world.partsBuilt += 1;
   }
 }

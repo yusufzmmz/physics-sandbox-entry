@@ -115,7 +115,7 @@ export class Game {
 }
 
 function shotSteps(name) {
-  if (name === 'collapse') return 55;
+  if (name === 'collapse') return 44;
   if (name === 'flight') return 34;
   if (name === 'build') return 0;
   if (name === 'toolbar') return 0;

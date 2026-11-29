@@ -1,138 +1,211 @@
-// Tumbleworks — mouse and keyboard: toolbar clicks, drag-to-build beams, click-to-spawn
-// parts, grab-and-drag while the simulation runs, and every keyboard shortcut. The
-// canvas is the whole interface, so the toolbar lives on it and shows in screenshots.
+// Tumbleworks — input: mouse tools and keyboard shortcuts.
+// Click-drag builds beams and ropes; a click spawns wheels, balls, crates,
+// bombs and pins. In RUN mode the Grab tool drags live parts around, and a
+// click on a bomb lights its fuse. The toolbar lives on the canvas, so a
+// click in its strip selects a tool instead of touching the world.
 
-import { FIELD, SNAP, SNAP_JOINT, TOOLBAR, TOOLS } from './config.js';
-import { isInPlayArea } from './world.js';
+import { TOOLBAR_HEIGHT, WORLD_WIDTH, WORLD_HEIGHT, TOOLS } from './config.js';
+import { toolById } from './config.js';
+import {
+  makeBeam,
+  makeRope,
+  makeWheel,
+  makeBall,
+  makeCrate,
+  makeBomb,
+  makePin,
+  removePart,
+  partAt,
+} from './parts.js';
+import { spawnTestBall } from './world.js';
 
-/** Toolbar button rectangles, laid out left to right across the bottom bar. */
-export function toolbarButtons() {
-  const buttons = [];
-  const w = 104;
-  const gap = 8;
-  const x0 = 12;
-  TOOLS.forEach((tool, i) => {
-    buttons.push({
-      tool,
-      x: x0 + i * (w + gap),
-      y: TOOLBAR.y + 8,
-      w,
-      h: 48,
-    });
-  });
-  return buttons;
-}
-
-/** The challenge tabs along the top bar. */
-export function challengeTabs() {
-  return [
-    { id: 'tower', label: 'TOWER', x: 12, y: 6, w: 92, h: 32 },
-    { id: 'bridge', label: 'BRIDGE', x: 112, y: 6, w: 104, h: 32 },
-    { id: 'basket', label: 'BASKET', x: 224, y: 6, w: 104, h: 32 },
-  ];
-}
-
-/** The PLAY / PAUSE and TEST BALL buttons on the top-right of the screen. */
-export function controlButtons() {
-  return [
-    { id: 'run', label: 'RUN', x: FIELD.width - 276, y: 6, w: 84, h: 32 },
-    { id: 'test', label: 'TEST BALL', x: FIELD.width - 184, y: 6, w: 116, h: 32 },
-    { id: 'clear', label: 'CLEAR', x: FIELD.width - 60, y: 6, w: 52, h: 32 },
-  ];
-}
-
-function snapToGrid(value) {
-  return Math.round(value / SNAP) * SNAP;
-}
-
-export function createInput(canvas, game) {
-  const input = {
+export function createUi(world) {
+  return {
+    world,
+    tool: toolById('wood'),
     mouse: { x: 0, y: 0, down: false },
-    drag: null, // { kind, x1, y1, joint } while a beam/rope is being drawn
-    grabbed: null, // particle held by the mouse while running
-    hoverPart: null,
-    updateHover() {
-      if (!game.running) {
-        const { nearestJoint } = game.partsApi;
-        input.hoverPart = nearestJoint(game.physics, input.mouse.x, input.mouse.y, 22);
-      }
-    },
-    onPointerMove(event) {
-      const rect = canvas.getBoundingClientRect();
-      input.mouse.x = ((event.clientX - rect.left) / rect.width) * FIELD.width;
-      input.mouse.y = ((event.clientY - rect.top) / rect.height) * FIELD.height;
-      if (input.grabbed) {
-        input.grabbed.x = input.mouse.x;
-        input.grabbed.y = input.mouse.y;
-      }
-      input.updateHover();
-    },
-    onPointerDown(event) {
-      game.audio.resume();
-      input.mouse.down = true;
-      input.onPointerMove(event);
-      const { x, y } = input.mouse;
-      // Toolbar first: a click there selects a tool.
-      for (const button of toolbarButtons()) {
-        if (x >= button.x && x <= button.x + button.w && y >= button.y && y <= button.y + button.h) {
-          game.selectTool(button.tool.id);
-          game.audio.click();
-          return;
-        }
-      }
-      // Challenge tabs and control buttons along the top.
-      for (const tab of challengeTabs()) {
-        if (x >= tab.x && x <= tab.x + tab.w && y >= tab.y && y <= tab.y + tab.h) {
-          game.selectChallenge(tab.id);
-          game.audio.click();
-          return;
-        }
-      }
-      for (const button of controlButtons()) {
-        if (x >= button.x && x <= button.x + button.w && y >= button.y && y <= button.y + button.h) {
-          if (button.id === 'run') game.toggleRun();
-          if (button.id === 'test') game.dropTestBall();
-          if (button.id === 'clear') game.clearBuild();
-          game.audio.click();
-          return;
-        }
-      }
-      if (!isInPlayArea(x, y)) return;
-      game.handleCanvasPress(x, y);
-    },
-    onPointerUp(event) {
-      input.mouse.down = false;
-      input.onPointerMove(event);
-      if (input.grabbed) {
-        input.grabbed.pinned = false;
-        input.grabbed.invMass = 1 / input.grabbed.mass;
-        input.grabbed = null;
-      }
-      if (input.drag) {
-        game.finishBeamDrag(input.drag);
-        input.drag = null;
-      }
-    },
-    onKeyDown(event) {
-      const key = event.key.toLowerCase();
-      if (key === ' ') { event.preventDefault(); game.toggleRun(); return; }
-      if (key === 'r') { game.clearBuild(); return; }
-      if (key === 'g') { game.toggleGravity(); return; }
-      if (key === 'w') { game.toggleWind(); return; }
-      if (key === 't') { game.dropTestBall(); return; }
-      const tool = TOOLS.find((t) => t.key === key);
-      if (tool) game.selectTool(tool.id);
-    },
-    snapPoint(x, y) {
-      const joint = game.partsApi.nearestJoint(game.physics, x, y, SNAP_JOINT);
-      if (joint) return { x: joint.x, y: joint.y, joint };
-      return { x: snapToGrid(x), y: snapToGrid(y), joint: null };
-    },
+    dragging: false,
+    dragStart: null,
+    grabbed: null,
+    grabbedPoint: null,
   };
+}
 
-  canvas.addEventListener('pointermove', (e) => input.onPointerMove(e));
-  canvas.addEventListener('pointerdown', (e) => input.onPointerDown(e));
-  window.addEventListener('pointerup', (e) => input.onPointerUp(e));
-  window.addEventListener('keydown', (e) => input.onKeyDown(e));
-  return input;
+function canvasPos(canvas, event) {
+  const rect = canvas.getBoundingClientRect();
+  const scaleX = WORLD_WIDTH / rect.width;
+  const scaleY = WORLD_HEIGHT / rect.height;
+  return {
+    x: (event.clientX - rect.left) * scaleX,
+    y: (event.clientY - rect.top) * scaleY,
+  };
+}
+
+function inToolbar(y) {
+  return y < TOOLBAR_HEIGHT;
+}
+
+function toolbarToolAt(x) {
+  const slotW = 104;
+  const startX = 12;
+  const index = Math.floor((x - startX) / slotW);
+  if (index < 0 || index >= TOOLS.length) return null;
+  return index;
+}
+
+export function attachInput(canvas, ui, game) {
+  const world = ui.world;
+
+  canvas.addEventListener('mousedown', (event) => {
+    const pos = canvasPos(canvas, event);
+    ui.mouse = { ...pos, down: true };
+    if (inToolbar(pos.y)) {
+      const index = toolbarToolAt(pos.x);
+      if (index !== null) ui.tool = TOOLS[index];
+      // The RUN/STOP button on the right of the toolbar.
+      if (pos.x > WORLD_WIDTH - 132 && pos.x < WORLD_WIDTH - 12) game.toggleMode();
+      return;
+    }
+    if (ui.tool.kind === 'grab') {
+      const part = partAt(world, pos.x, pos.y, 30);
+      if (part) {
+        ui.grabbed = part;
+        ui.grabbedPoint = nearestPointOf(part, pos.x, pos.y);
+      }
+      return;
+    }
+    if (ui.tool.kind === 'erase') {
+      const part = partAt(world, pos.x, pos.y, 30);
+      if (part) {
+        removePart(world, part);
+        game.audio.click();
+      }
+      return;
+    }
+    if (ui.tool.kind === 'bomb' && world.mode === 'run') {
+      const part = partAt(world, pos.x, pos.y, 30);
+      if (part && part.kind === 'bomb') {
+        part.circles[0].lit = true;
+        game.audio.click();
+        return;
+      }
+    }
+    if (ui.tool.kind === 'beam' || ui.tool.kind === 'rope') {
+      ui.dragging = true;
+      ui.dragStart = { ...pos };
+      return;
+    }
+    // Single-click spawns.
+    spawnAt(ui, pos);
+  });
+
+  canvas.addEventListener('mousemove', (event) => {
+    const pos = canvasPos(canvas, event);
+    ui.mouse = { ...pos, down: ui.mouse.down };
+    if (ui.grabbed && ui.grabbedPoint) {
+      const p = ui.grabbedPoint;
+      p.px = p.x;
+      p.py = p.y;
+      p.x = pos.x;
+      p.y = pos.y;
+    }
+  });
+
+  window.addEventListener('mouseup', (event) => {
+    ui.mouse.down = false;
+    if (ui.dragging && ui.dragStart) {
+      const pos = canvasPos(canvas, event);
+      finishDrag(ui, ui.dragStart, pos);
+    }
+    ui.dragging = false;
+    ui.dragStart = null;
+    ui.grabbed = null;
+    ui.grabbedPoint = null;
+  });
+
+  window.addEventListener('keydown', (event) => {
+    if (event.repeat) return;
+    const key = event.key.toLowerCase();
+    if (key === ' ') {
+      event.preventDefault();
+      game.toggleMode();
+      return;
+    }
+    if (key === 'g') {
+      world.gravityOn = !world.gravityOn;
+      return;
+    }
+    if (key === 'w') {
+      world.windOn = !world.windOn;
+      world.wind = world.windOn ? 0.6 : 0;
+      return;
+    }
+    if (key === 'r') {
+      game.reset();
+      return;
+    }
+    if (key === 'c') {
+      game.clear();
+      return;
+    }
+    if (key === 't') {
+      spawnTestBall(world);
+      return;
+    }
+    if (key === 'b') {
+      const ball = makeBall(world, 120, 110, 15);
+      world.partsBuilt += 1;
+      void ball;
+      return;
+    }
+    const tool = toolByKey(key);
+    if (tool) ui.tool = tool;
+  });
+}
+
+function toolByKey(key) {
+  return TOOLS.find((t) => t.key === key) ?? null;
+}
+
+function nearestPointOf(part, x, y) {
+  let best = null;
+  let bestDist = Infinity;
+  for (const p of part.points) {
+    const d = Math.hypot(p.x - x, p.y - y);
+    if (d < bestDist) {
+      bestDist = d;
+      best = p;
+    }
+  }
+  if (best) return best;
+  for (const c of part.circles) {
+    if (c.invMass === 0) continue;
+    return c;
+  }
+  return null;
+}
+
+function finishDrag(ui, from, to) {
+  const world = ui.world;
+  const dist = Math.hypot(to.x - from.x, to.y - from.y);
+  if (dist < 12) return;
+  if (ui.tool.kind === 'beam') {
+    makeBeam(world, from.x, from.y, to.x, to.y, ui.tool.material);
+    world.partsBuilt += 1;
+  } else if (ui.tool.kind === 'rope') {
+    makeRope(world, from.x, from.y, to.x, to.y);
+    world.partsBuilt += 1;
+  }
+}
+
+function spawnAt(ui, pos) {
+  const world = ui.world;
+  const tool = ui.tool;
+  if (tool.kind === 'wheel') makeWheel(world, pos.x, pos.y);
+  else if (tool.kind === 'ball') makeBall(world, pos.x, pos.y);
+  else if (tool.kind === 'crate') makeCrate(world, pos.x, pos.y);
+  else if (tool.kind === 'bomb') makeBomb(world, pos.x, pos.y);
+  else if (tool.kind === 'pin') makePin(world, pos.x, pos.y);
+  else return;
+  world.partsBuilt += 1;
 }

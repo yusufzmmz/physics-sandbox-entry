@@ -1,166 +1,160 @@
-// Tumbleworks — part factories: everything the player can build or spawn, each one a
-// small bundle of particles and sticks the physics core already knows how to move.
-// A beam is two joints + one stick; a crate is four joints + six sticks; a wheel is a
-// rolling circle on an axle; a rope is a chain of slack-only sticks.
+// Tumbleworks — part factories: everything the player can build or spawn.
+// A part is a small bundle of points, sticks and circles that the world owns
+// as one unit, so the toolbar, the eraser and the challenges can treat it
+// as a single thing the player made.
 
-import { MATERIALS } from './config.js';
-import { makePart, makeParticle, makeStick } from './physics.js';
+import { createPoint, createLink, createCircle, pinPoint } from './physics.js';
+import { ROPE_SEGMENTS } from './config.js';
 
-function register(physics, part) {
-  // Joints may already live in the world (getJoint reuses them across beams), so only
-  // add a particle once; a particle listed twice would be integrated twice per step.
-  for (const p of part.particles) {
-    if (!physics.particles.includes(p)) physics.addParticle(p);
+let nextPartId = 1;
+
+function registerPart(world, kind, label, points, links, circles) {
+  const part = { id: nextPartId++, kind, label, points, links, circles, bornAt: world.time };
+  world.parts.push(part);
+  return part;
+}
+
+function addPoints(world, points) {
+  world.points.push(...points);
+  return points;
+}
+
+function addLinks(world, links) {
+  world.links.push(...links);
+  return links;
+}
+
+function addCircles(world, circles) {
+  world.circles.push(...circles);
+  return circles;
+}
+
+// A beam is two points joined by one stick. Drag from one end to the other.
+export function makeBeam(world, x1, y1, x2, y2, material) {
+  const a = createPoint(x1, y1);
+  const b = createPoint(x2, y2);
+  const link = createLink(a, b, material);
+  addPoints(world, [a, b]);
+  addLinks(world, [link]);
+  return registerPart(world, material === 'steel' ? 'steel' : 'wood', `${material} beam`, [a, b], [link], []);
+}
+
+// A rope sags: a chain of short sticks with slack middle points, pinned at
+// the ends only by whatever the player attached it to.
+export function makeRope(world, x1, y1, x2, y2) {
+  const points = [];
+  for (let i = 0; i <= ROPE_SEGMENTS; i++) {
+    const t = i / ROPE_SEGMENTS;
+    const sag = Math.sin(t * Math.PI) * 26;
+    points.push(createPoint(x1 + (x2 - x1) * t, y1 + (y2 - y1) * t + sag));
   }
-  for (const s of part.sticks) physics.addStick(s);
-  return physics.addPart(part);
-}
-
-/**
- * The joint at (x, y): an existing particle there is reused, so beams that meet at a
- * point share one joint and the structure holds together; otherwise a new joint is
- * made. Without shared joints a "tower" is just loose sticks that fall apart.
- */
-export function getJoint(physics, x, y, radius = 8) {
-  for (const p of physics.particles) {
-    if (Math.hypot(p.x - x, p.y - y) < radius) return p;
+  const links = [];
+  for (let i = 0; i < ROPE_SEGMENTS; i++) {
+    links.push(createLink(points[i], points[i + 1], 'rope'));
   }
-  const joint = makeParticle(x, y, { mass: 1 });
-  physics.addParticle(joint);
-  return joint;
+  addPoints(world, points);
+  addLinks(world, links);
+  return registerPart(world, 'rope', 'rope', points, links, []);
 }
 
-/** A beam between two points. `kind` is wood or steel; beams snap under strain. */
-export function buildBeam(physics, x1, y1, x2, y2, kind = 'wood') {
-  const a = getJoint(physics, x1, y1);
-  const b = getJoint(physics, x2, y2);
-  if (a === b) return null;
-  const stick = makeStick(a, b, kind);
-  const part = makePart('beam', [a, b], [stick], { material: kind, width: kind === 'steel' ? 5 : 8 });
-  return register(physics, part);
+// A wheel is a rolling circle. Two wheels plus beams make a cart.
+export function makeWheel(world, x, y, radius = 22) {
+  const circle = createCircle(x, y, radius, 'wheel', { restitution: 0.25 });
+  addCircles(world, [circle]);
+  return registerPart(world, 'wheel', 'wheel', [], [], [circle]);
 }
 
-/** A rope between two points: a chain of short links that only resist stretching. */
-export function buildRope(physics, x1, y1, x2, y2) {
-  const length = Math.hypot(x2 - x1, y2 - y1);
-  const links = Math.max(2, Math.round(length / 14));
-  const particles = [getJoint(physics, x1, y1)];
-  for (let i = 1; i < links; i += 1) {
-    const t = i / links;
-    particles.push(makeParticle(x1 + (x2 - x1) * t, y1 + (y2 - y1) * t, { radius: 2, mass: 0.25 }));
-  }
-  particles.push(getJoint(physics, x2, y2));
-  const sticks = [];
-  for (let i = 0; i < links; i += 1) sticks.push(makeStick(particles[i], particles[i + 1], 'rope'));
-  const part = makePart('rope', particles, sticks, { material: 'rope' });
-  return register(physics, part);
+// A bouncy ball: the test subject for the Bridge and the Basket.
+export function makeBall(world, x, y, radius = 15) {
+  const circle = createCircle(x, y, radius, 'ball', { restitution: 0.72 });
+  addCircles(world, [circle]);
+  return registerPart(world, 'ball', 'ball', [], [], [circle]);
 }
 
-/** A wheel: a rolling circle with an axle joint the player can pin or rope to. */
-export function spawnWheel(physics, x, y, radius = 26) {
-  const centre = makeParticle(x, y, { radius, mass: 2.5 });
-  const rim = makeParticle(x + radius, y, { radius: 4, mass: 0.6 });
-  const hub = makeParticle(x - radius, y, { radius: 4, mass: 0.6 });
-  const top = makeParticle(x, y - radius, { radius: 4, mass: 0.6 });
-  const bottom = makeParticle(x, y + radius, { radius: 4, mass: 0.6 });
-  const sticks = [
-    makeStick(centre, rim, 'steel'),
-    makeStick(centre, hub, 'steel'),
-    makeStick(centre, top, 'steel'),
-    makeStick(centre, bottom, 'steel'),
-    makeStick(rim, top, 'steel'),
-    makeStick(top, hub, 'steel'),
-    makeStick(hub, bottom, 'steel'),
-    makeStick(bottom, rim, 'steel'),
+// A crate is a square frame: four corner points, four edges, two diagonals.
+// It tumbles, stacks and crushes beams when it lands on them.
+export function makeCrate(world, x, y, size = 46) {
+  const h = size / 2;
+  const tl = createPoint(x - h, y - h);
+  const tr = createPoint(x + h, y - h);
+  const br = createPoint(x + h, y + h);
+  const bl = createPoint(x - h, y + h);
+  const links = [
+    createLink(tl, tr, 'wood'),
+    createLink(tr, br, 'wood'),
+    createLink(br, bl, 'wood'),
+    createLink(bl, tl, 'wood'),
+    createLink(tl, br, 'wood'),
+    createLink(tr, bl, 'wood'),
   ];
-  for (const s of sticks) s.breakStrain = 0.5; // wheels do not snap apart
-  const part = makePart('wheel', [centre, rim, hub, top, bottom], sticks, { radius });
-  physics.addCircle(centre, radius, 0.35);
-  return register(physics, part);
+  addPoints(world, [tl, tr, br, bl]);
+  addLinks(world, links);
+  return registerPart(world, 'crate', 'crate', [tl, tr, br, bl], links, []);
 }
 
-/** A bouncy ball. */
-export function spawnBall(physics, x, y, radius = 16) {
-  const p = makeParticle(x, y, { radius, mass: 1.2 });
-  const part = makePart('ball', [p], [], { radius });
-  physics.addCircle(p, radius, 0.62);
-  return register(physics, part);
+// A bomb sits still until it is lit (click it while running, or drop it
+// hard); then its fuse burns and it throws everything nearby.
+export function makeBomb(world, x, y) {
+  const circle = createCircle(x, y, 16, 'bomb', { restitution: 0.3, fuse: 150 });
+  addCircles(world, [circle]);
+  return registerPart(world, 'bomb', 'bomb', [], [], [circle]);
 }
 
-/** A crate: four corner joints braced edge to edge and corner to corner. */
-export function spawnBox(physics, x, y, size = 44) {
-  const half = size / 2;
-  const corners = [
-    makeParticle(x - half, y - half, { radius: 4, mass: 1.4 }),
-    makeParticle(x + half, y - half, { radius: 4, mass: 1.4 }),
-    makeParticle(x + half, y + half, { radius: 4, mass: 1.4 }),
-    makeParticle(x - half, y + half, { radius: 4, mass: 1.4 }),
-  ];
-  const sticks = [
-    makeStick(corners[0], corners[1], 'wood'),
-    makeStick(corners[1], corners[2], 'wood'),
-    makeStick(corners[2], corners[3], 'wood'),
-    makeStick(corners[3], corners[0], 'wood'),
-    makeStick(corners[0], corners[2], 'wood'),
-    makeStick(corners[1], corners[3], 'wood'),
-  ];
-  for (const s of sticks) s.breakStrain = 0.09;
-  const part = makePart('box', corners, sticks, { size });
-  return register(physics, part);
+// A pin is a single immovable point in the sky: anchor beams and ropes to it.
+export function makePin(world, x, y) {
+  const point = pinPoint(createPoint(x, y, 0));
+  addPoints(world, [point]);
+  return registerPart(world, 'pin', 'pin', [point], [], []);
 }
 
-/** A bomb: a heavy ball with a fuse. It booms on a hard hit or when its fuse runs out. */
-export function spawnBomb(physics, x, y) {
-  const p = makeParticle(x, y, { radius: 13, mass: 3 });
-  const part = makePart('bomb', [p], [], { radius: 13, fuse: -1, lit: false });
-  physics.addCircle(p, 13, 0.3);
-  return register(physics, part);
+// Remove a whole part (and every point, stick and circle that belonged to it).
+export function removePart(world, part) {
+  world.parts = world.parts.filter((p) => p !== part);
+  const pointSet = new Set(part.points);
+  const circleSet = new Set(part.circles);
+  world.links = world.links.filter((l) => !pointSet.has(l.a) && !pointSet.has(l.b));
+  world.points = world.points.filter((p) => !pointSet.has(p));
+  world.circles = world.circles.filter((c) => !circleSet.has(c));
 }
 
-/** Pin a joint in place: the nearest particle becomes fixed to the world. */
-export function pinJoint(physics, x, y) {
+// The part whose shape is nearest to a point on screen, for grab and erase.
+export function partAt(world, x, y, maxDist = 26) {
   let best = null;
-  let bestDist = 26;
-  for (const p of physics.particles) {
-    const d = Math.hypot(p.x - x, p.y - y);
-    if (d < bestDist) { best = p; bestDist = d; }
-  }
-  if (best) {
-    best.pinned = true;
-    best.invMass = 0;
-    best.px = best.x;
-    best.py = best.y;
-    return best;
-  }
-  return null;
-}
-
-/** Find the part whose nearest joint or stick lies within `radius` of (x, y). */
-export function partAt(physics, x, y, radius = 18) {
-  let best = null;
-  let bestDist = radius;
-  for (const part of physics.parts) {
-    for (const p of part.particles) {
+  let bestDist = maxDist;
+  for (const part of world.parts) {
+    for (const p of part.points) {
       const d = Math.hypot(p.x - x, p.y - y);
-      if (d < bestDist) { best = part; bestDist = d; }
+      if (d < bestDist) {
+        bestDist = d;
+        best = part;
+      }
     }
-    for (const s of part.sticks) {
-      const mx = (s.a.x + s.b.x) / 2;
-      const my = (s.a.y + s.b.y) / 2;
-      const d = Math.hypot(mx - x, my - y);
-      if (d < bestDist) { best = part; bestDist = d; }
+    for (const c of part.circles) {
+      const d = Math.hypot(c.x - x, c.y - y) - c.radius;
+      if (d < bestDist) {
+        bestDist = d;
+        best = part;
+      }
+    }
+    for (const l of part.links) {
+      if (l.broken) continue;
+      const d = distanceToSegment(x, y, l.a.x, l.a.y, l.b.x, l.b.y);
+      if (d < bestDist) {
+        bestDist = d;
+        best = part;
+      }
     }
   }
   return best;
 }
 
-/** Find the nearest free joint to snap a beam end onto. */
-export function nearestJoint(physics, x, y, radius = 20) {
-  let best = null;
-  let bestDist = radius;
-  for (const p of physics.particles) {
-    const d = Math.hypot(p.x - x, p.y - y);
-    if (d < bestDist) { best = p; bestDist = d; }
-  }
-  return best;
+function distanceToSegment(px, py, x1, y1, x2, y2) {
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  const lenSq = dx * dx + dy * dy || 1;
+  let t = ((px - x1) * dx + (py - y1) * dy) / lenSq;
+  t = Math.max(0, Math.min(1, t));
+  const cx = x1 + t * dx;
+  const cy = y1 + t * dy;
+  return Math.hypot(px - cx, py - cy);
 }

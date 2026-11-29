@@ -1,10 +1,20 @@
-// Tumbleworks — everything drawn on the canvas: the dusk yard, the terrain, every part
-// with strain colours that show force, splinters and smoke, the toolbar, the HUD and
-// the challenge banners. Screenshots are judged, so every frame must read at a glance.
+// Tumbleworks — the renderer: everything the player sees, drawn on one
+// canvas. Materials carry their own look: wood is warm planks, steel is cold
+// and bright, a beam under strain glows red before it snaps, ropes sag,
+// wheels spin. The toolbar, the HUD and the challenge list are drawn here
+// too, so a screenshot always shows the whole game.
 
-import { CHALLENGES, FIELD, MATERIALS, PALETTE, TOOLBAR } from './config.js';
-import { BASKET, GROUND_Y, PIT, STAR } from './world.js';
-import { challengeTabs, controlButtons, toolbarButtons } from './input.js';
+import {
+  WORLD_WIDTH,
+  WORLD_HEIGHT,
+  GROUND_Y,
+  TOOLBAR_HEIGHT,
+  TOWER_STAR,
+  BASKET,
+  CHASM,
+  PALETTE,
+  TOOLS,
+} from './config.js';
 
 function roundRect(ctx, x, y, w, h, r) {
   ctx.beginPath();
@@ -16,82 +26,73 @@ function roundRect(ctx, x, y, w, h, r) {
   ctx.closePath();
 }
 
-function strainColor(stick) {
-  // Calm wood is warm brown; as strain nears the snap point it burns red.
-  const ratio = Math.min(1, Math.abs(stick.strain) / stick.breakStrain);
-  if (ratio < 0.45) return null;
-  const hot = Math.floor(120 + ratio * 135);
-  return `rgb(${hot}, ${Math.floor(90 - ratio * 55)}, 40)`;
-}
-
-export function drawSky(ctx) {
-  const grad = ctx.createLinearGradient(0, 0, 0, FIELD.height);
-  grad.addColorStop(0, PALETTE.skyTop);
-  grad.addColorStop(0.55, PALETTE.skyMid);
-  grad.addColorStop(1, PALETTE.skyBottom);
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, FIELD.width, FIELD.height);
-  // Distant hills and a low moon give the yard depth.
-  ctx.fillStyle = 'rgba(20, 32, 48, 0.55)';
+function drawSky(ctx, world) {
+  const g = ctx.createLinearGradient(0, 0, 0, WORLD_HEIGHT);
+  g.addColorStop(0, PALETTE.skyTop);
+  g.addColorStop(0.62, PALETTE.skyBottom);
+  g.addColorStop(1, '#c9d6c2');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
+  // Drifting clouds, fixed so a screenshot scene is stable.
+  ctx.fillStyle = 'rgba(255,255,255,0.12)';
+  const clouds = [
+    { x: 140, y: 210, s: 1.2 },
+    { x: 520, y: 170, s: 0.9 },
+    { x: 900, y: 230, s: 1.4 },
+    { x: 1120, y: 180, s: 0.8 },
+  ];
+  for (const c of clouds) {
+    ctx.beginPath();
+    ctx.ellipse(c.x, c.y, 70 * c.s, 18 * c.s, 0, 0, Math.PI * 2);
+    ctx.ellipse(c.x + 40 * c.s, c.y + 6, 46 * c.s, 14 * c.s, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  // Distant hills for depth.
+  ctx.fillStyle = 'rgba(70, 110, 80, 0.35)';
   ctx.beginPath();
-  ctx.moveTo(0, 520);
-  ctx.quadraticCurveTo(220, 420, 480, 510);
-  ctx.quadraticCurveTo(760, 600, 1080, 480);
-  ctx.quadraticCurveTo(1220, 430, 1280, 470);
-  ctx.lineTo(1280, 720);
-  ctx.lineTo(0, 720);
+  ctx.moveTo(0, GROUND_Y);
+  ctx.quadraticCurveTo(320, 520, 640, GROUND_Y);
+  ctx.quadraticCurveTo(960, 560, WORLD_WIDTH, GROUND_Y);
   ctx.closePath();
   ctx.fill();
-  ctx.fillStyle = 'rgba(242, 234, 216, 0.85)';
-  ctx.beginPath();
-  ctx.arc(1120, 90, 26, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.fillStyle = 'rgba(242, 234, 216, 0.25)';
-  ctx.beginPath();
-  ctx.arc(1120, 90, 38, 0, Math.PI * 2);
-  ctx.fill();
 }
 
-export function drawTerrain(ctx, game) {
-  // Ground: two slabs with a pit between them, plus the pit floor far below.
-  ctx.fillStyle = PALETTE.ground;
-  ctx.fillRect(0, GROUND_Y, PIT.x1, FIELD.height - GROUND_Y);
-  ctx.fillRect(PIT.x2, GROUND_Y, FIELD.width - PIT.x2, FIELD.height - GROUND_Y);
-  ctx.fillRect(PIT.x1, 700, PIT.x2 - PIT.x1, 20);
-  ctx.fillStyle = PALETTE.groundTop;
-  ctx.fillRect(0, GROUND_Y, PIT.x1, 8);
-  ctx.fillRect(PIT.x2, GROUND_Y, FIELD.width - PIT.x2, 8);
-  // The pit is a dark drop: warn the player.
-  ctx.fillStyle = 'rgba(0, 0, 0, 0.45)';
-  ctx.fillRect(PIT.x1, GROUND_Y, PIT.x2 - PIT.x1, 88);
-  ctx.fillStyle = PALETTE.danger;
-  ctx.font = 'bold 13px sans-serif';
-  ctx.textAlign = 'center';
-  ctx.fillText('THE PIT — mind the gap', (PIT.x1 + PIT.x2) / 2, GROUND_Y + 28);
-  // Launch ramp and shelf on the right; step platform on the left.
-  ctx.fillStyle = PALETTE.platform;
-  ctx.beginPath();
-  ctx.moveTo(880, GROUND_Y); ctx.lineTo(1010, 520); ctx.lineTo(1120, 520); ctx.lineTo(1120, 540);
-  ctx.lineTo(1010, 540); ctx.lineTo(900, GROUND_Y); ctx.closePath(); ctx.fill();
-  ctx.fillStyle = PALETTE.platformTop;
-  ctx.fillRect(1010, 520, 110, 6);
-  ctx.fillStyle = PALETTE.platform;
-  ctx.fillRect(120, 520, 120, GROUND_Y - 520);
-  ctx.fillStyle = PALETTE.platformTop;
-  ctx.fillRect(120, 520, 120, 6);
-  // The star: five-pointed, gently pulsing.
-  const pulse = 1 + Math.sin(game.time * 2.2) * 0.07;
+function drawGround(ctx, world) {
+  for (const seg of world.ground) {
+    ctx.fillStyle = PALETTE.ground;
+    ctx.fillRect(seg.x0, seg.y, seg.x1 - seg.x0, WORLD_HEIGHT - seg.y);
+    ctx.fillStyle = PALETTE.groundTop;
+    ctx.fillRect(seg.x0, seg.y, seg.x1 - seg.x0, 10);
+    ctx.fillStyle = 'rgba(0,0,0,0.18)';
+    for (let x = seg.x0 + 14; x < seg.x1; x += 46) {
+      ctx.fillRect(x, seg.y + 22, 22, 4);
+    }
+  }
+  // The chasm: dark water far below, so the gap reads as danger.
+  ctx.fillStyle = '#274b63';
+  ctx.fillRect(CHASM.x0, GROUND_Y, CHASM.x1 - CHASM.x0, WORLD_HEIGHT - GROUND_Y);
+  ctx.fillStyle = 'rgba(255,255,255,0.14)';
+  ctx.fillRect(CHASM.x0, GROUND_Y + 26, CHASM.x1 - CHASM.x0, 3);
+  ctx.fillRect(CHASM.x0 + 20, GROUND_Y + 52, CHASM.x1 - CHASM.x0 - 40, 2);
+}
+
+function drawStar(ctx, world) {
+  const s = TOWER_STAR;
+  const pulse = world.challenges.tower.done ? 1 : 0.85 + 0.15 * Math.sin(world.time / 24);
   ctx.save();
-  ctx.translate(STAR.x, STAR.y);
+  ctx.translate(s.x, s.y);
   ctx.scale(pulse, pulse);
   ctx.fillStyle = PALETTE.star;
+  ctx.shadowColor = PALETTE.star;
+  ctx.shadowBlur = 22;
   ctx.beginPath();
-  for (let i = 0; i < 10; i += 1) {
-    const r = i % 2 === 0 ? STAR.r : STAR.r * 0.45;
-    const a = -Math.PI / 2 + (i * Math.PI) / 5;
+  for (let i = 0; i < 10; i++) {
+    const r = i % 2 === 0 ? s.radius : s.radius * 0.45;
+    const a = (i * Math.PI) / 5 - Math.PI / 2;
     const px = Math.cos(a) * r;
     const py = Math.sin(a) * r;
-    if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+    if (i === 0) ctx.moveTo(px, py);
+    else ctx.lineTo(px, py);
   }
   ctx.closePath();
   ctx.fill();
@@ -99,297 +100,391 @@ export function drawTerrain(ctx, game) {
   ctx.fillStyle = PALETTE.text;
   ctx.font = 'bold 13px sans-serif';
   ctx.textAlign = 'center';
-  ctx.fillText('TOUCH THE STAR', STAR.x, STAR.y + 46);
-  // The basket: a red hoop on the shelf.
-  ctx.strokeStyle = PALETTE.basket;
-  ctx.lineWidth = 6;
-  ctx.beginPath();
-  ctx.moveTo(BASKET.x - BASKET.w / 2, BASKET.y);
-  ctx.lineTo(BASKET.x - BASKET.w / 2, BASKET.y + BASKET.h);
-  ctx.lineTo(BASKET.x + BASKET.w / 2, BASKET.y + BASKET.h);
-  ctx.lineTo(BASKET.x + BASKET.w / 2, BASKET.y);
-  ctx.stroke();
-  ctx.fillStyle = PALETTE.basket;
-  ctx.font = 'bold 13px sans-serif';
-  ctx.fillText('BASKET', BASKET.x, BASKET.y - 10);
-  // Test-ball drop marker.
-  ctx.fillStyle = 'rgba(242, 234, 216, 0.7)';
-  ctx.font = '12px sans-serif';
-  ctx.fillText('TEST BALL drops here', 470, 132);
-  ctx.strokeStyle = 'rgba(242, 234, 216, 0.5)';
-  ctx.setLineDash([4, 4]);
-  ctx.beginPath();
-  ctx.moveTo(470, 140);
-  ctx.lineTo(470, 170);
-  ctx.stroke();
-  ctx.setLineDash([]);
+  ctx.fillText('TOWER', s.x, s.y + s.radius + 18);
 }
 
-function drawBeam(ctx, stick) {
-  const material = MATERIALS[stick.kind] ?? MATERIALS.wood;
-  const dx = stick.b.x - stick.a.x;
-  const dy = stick.b.y - stick.a.y;
-  const len = Math.hypot(dx, dy);
-  const angle = Math.atan2(dy, dx);
-  const width = stick.kind === 'steel' ? 5 : 8;
+function drawBasket(ctx, world) {
+  const b = BASKET;
   ctx.save();
-  ctx.translate(stick.a.x, stick.a.y);
-  ctx.rotate(angle);
-  const hot = strainColor(stick);
-  ctx.fillStyle = hot ?? material.color;
-  roundRect(ctx, 0, -width / 2, len, width, width / 2);
-  ctx.fill();
-  // Grain lines down the beam's length make it read as a material, not a line.
-  ctx.strokeStyle = 'rgba(0, 0, 0, 0.25)';
-  ctx.lineWidth = 1;
+  ctx.strokeStyle = '#e4572e';
+  ctx.lineWidth = 6;
+  ctx.lineCap = 'round';
   ctx.beginPath();
-  ctx.moveTo(4, -width / 4);
-  ctx.lineTo(len - 4, -width / 4);
-  ctx.moveTo(4, width / 4);
-  ctx.lineTo(len - 4, width / 4);
+  ctx.moveTo(b.x - b.width / 2, b.y);
+  ctx.lineTo(b.x - b.width / 2, b.y + b.height);
+  ctx.lineTo(b.x + b.width / 2, b.y + b.height);
+  ctx.lineTo(b.x + b.width / 2, b.y);
   ctx.stroke();
-  if (stick.kind === 'steel') {
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.35)';
-    ctx.fillRect(2, -width / 2, len - 4, 1.5);
+  ctx.strokeStyle = 'rgba(228, 87, 46, 0.5)';
+  ctx.lineWidth = 2;
+  for (let i = 1; i < 4; i++) {
+    const x = b.x - b.width / 2 + (b.width / 4) * i;
+    ctx.beginPath();
+    ctx.moveTo(x, b.y + 4);
+    ctx.lineTo(x, b.y + b.height - 2);
+    ctx.stroke();
   }
   ctx.restore();
-  // Joints: bolts at both ends, gold when pinned.
-  for (const p of [stick.a, stick.b]) {
-    ctx.fillStyle = p.pinned ? PALETTE.accent : '#2c2118';
+  ctx.fillStyle = PALETTE.text;
+  ctx.font = 'bold 13px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('BASKET', b.x, b.y + b.height + 18);
+}
+
+function beamColor(link) {
+  if (link.kind === 'steel') return link.strain > 0.55 ? '#ff6a4d' : PALETTE.steel;
+  if (link.kind === 'wood') return link.strain > 0.55 ? '#ff5340' : PALETTE.wood;
+  return PALETTE.rope;
+}
+
+function drawParts(ctx, world) {
+  // Ropes and beams first (under the circles), so joints read cleanly.
+  for (const link of world.links) {
+    if (link.broken) continue;
+    const { a, b } = link;
+    ctx.strokeStyle = beamColor(link);
+    ctx.lineWidth = link.kind === 'rope' ? 2.5 : link.kind === 'steel' ? 7 : 9;
+    ctx.lineCap = 'round';
+    if (link.strain > 0.45) {
+      ctx.shadowColor = '#ff2e1a';
+      ctx.shadowBlur = 12 * link.strain;
+    }
     ctx.beginPath();
-    ctx.arc(p.x, p.y, p.pinned ? 6 : 4.5, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(255,255,255,0.5)';
-    ctx.lineWidth = 1;
+    ctx.moveTo(a.x, a.y);
+    ctx.lineTo(b.x, b.y);
     ctx.stroke();
+    ctx.shadowBlur = 0;
+    // Hot strain ticks along a beam about to snap.
+    if (link.strain > 0.7) {
+      ctx.fillStyle = '#ff2e1a';
+      const mx = (a.x + b.x) / 2;
+      const my = (a.y + b.y) / 2;
+      ctx.beginPath();
+      ctx.arc(mx, my, 4 + link.strain * 3, 0, Math.PI * 2);
+      ctx.fill();
+    }
   }
-}
-
-function drawRope(ctx, stick) {
-  ctx.strokeStyle = MATERIALS.rope.color;
-  ctx.lineWidth = 2.5;
-  ctx.beginPath();
-  ctx.moveTo(stick.a.x, stick.a.y);
-  ctx.lineTo(stick.b.x, stick.b.y);
-  ctx.stroke();
-}
-
-function drawWheel(ctx, part) {
-  const centre = part.particles[0];
-  const r = part.radius;
-  ctx.fillStyle = '#2e2a33';
-  ctx.beginPath();
-  ctx.arc(centre.x, centre.y, r, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.fillStyle = '#4a4450';
-  ctx.beginPath();
-  ctx.arc(centre.x, centre.y, r * 0.62, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.strokeStyle = '#c9c2b8';
-  ctx.lineWidth = 3;
-  for (const p of part.particles.slice(1)) {
+  // Joints.
+  for (const p of world.points) {
+    if (p.invMass === 0) {
+      ctx.fillStyle = PALETTE.pin;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, 7, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#8a8f98';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      continue;
+    }
+    ctx.fillStyle = 'rgba(40, 28, 16, 0.85)';
     ctx.beginPath();
-    ctx.moveTo(centre.x, centre.y);
-    ctx.lineTo(p.x, p.y);
-    ctx.stroke();
-  }
-  ctx.fillStyle = PALETTE.accent;
-  ctx.beginPath();
-  ctx.arc(centre.x, centre.y, 5, 0, Math.PI * 2);
-  ctx.fill();
-}
-
-function drawBall(ctx, part) {
-  const p = part.particles[0];
-  const grad = ctx.createRadialGradient(p.x - 5, p.y - 6, 2, p.x, p.y, part.radius);
-  grad.addColorStop(0, '#ff9d6b');
-  grad.addColorStop(1, '#d94f30');
-  ctx.fillStyle = grad;
-  ctx.beginPath();
-  ctx.arc(p.x, p.y, part.radius, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.strokeStyle = 'rgba(255,255,255,0.6)';
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.arc(p.x, p.y, part.radius * 0.55, Math.PI * 0.9, Math.PI * 1.7);
-  ctx.stroke();
-}
-
-function drawBox(ctx, part) {
-  const pts = part.particles;
-  ctx.fillStyle = '#c98f4e';
-  ctx.beginPath();
-  ctx.moveTo(pts[0].x, pts[0].y);
-  for (let i = 1; i < 4; i += 1) ctx.lineTo(pts[i].x, pts[i].y);
-  ctx.closePath();
-  ctx.fill();
-  ctx.strokeStyle = '#8a5c28';
-  ctx.lineWidth = 2;
-  ctx.stroke();
-  ctx.strokeStyle = 'rgba(0,0,0,0.3)';
-  ctx.beginPath();
-  ctx.moveTo(pts[0].x, pts[0].y); ctx.lineTo(pts[2].x, pts[2].y);
-  ctx.moveTo(pts[1].x, pts[1].y); ctx.lineTo(pts[3].x, pts[3].y);
-  ctx.stroke();
-}
-
-function drawBomb(ctx, part) {
-  const p = part.particles[0];
-  ctx.fillStyle = '#1c1c22';
-  ctx.beginPath();
-  ctx.arc(p.x, p.y, part.radius, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.fillStyle = part.lit ? '#ffcf3d' : '#5a5a66';
-  ctx.beginPath();
-  ctx.arc(p.x - 4, p.y - 6, 3.5, 0, Math.PI * 2);
-  ctx.fill();
-  if (part.lit) {
-    ctx.fillStyle = '#ff5a2a';
-    ctx.font = 'bold 11px sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillText('!', p.x, p.y + 4);
-    ctx.fillStyle = 'rgba(255, 90, 42, 0.25)';
-    ctx.beginPath();
-    ctx.arc(p.x, p.y, part.radius + 8 + Math.sin(part.fuse * 20) * 3, 0, Math.PI * 2);
+    ctx.arc(p.x, p.y, 4, 0, Math.PI * 2);
     ctx.fill();
   }
-}
-
-export function drawParts(ctx, game) {
-  const physics = game.physics;
-  // Ropes first (under everything), then beams, then solid parts.
-  for (const stick of physics.sticks) {
-    if (stick.kind === 'rope') drawRope(ctx, stick);
+  // Circles: wheels, balls, bombs.
+  for (const c of world.circles) {
+    if (c.gone) continue;
+    if (c.kind === 'wheel') {
+      ctx.fillStyle = PALETTE.wheel;
+      ctx.beginPath();
+      ctx.arc(c.x, c.y, c.radius, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = PALETTE.wheelHub;
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(c.x, c.y, c.radius - 3, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.save();
+      ctx.translate(c.x, c.y);
+      ctx.rotate(c.angle);
+      ctx.strokeStyle = PALETTE.wheelHub;
+      ctx.lineWidth = 4;
+      for (let i = 0; i < 3; i++) {
+        const a = (i * Math.PI * 2) / 3;
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.lineTo(Math.cos(a) * (c.radius - 4), Math.sin(a) * (c.radius - 4));
+        ctx.stroke();
+      }
+      ctx.restore();
+      ctx.fillStyle = PALETTE.wheelHub;
+      ctx.beginPath();
+      ctx.arc(c.x, c.y, 5, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (c.kind === 'ball') {
+      const g = ctx.createRadialGradient(c.x - 5, c.y - 6, 2, c.x, c.y, c.radius);
+      g.addColorStop(0, '#ff8a5c');
+      g.addColorStop(1, PALETTE.ball);
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(c.x, c.y, c.radius, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(255,255,255,0.5)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(c.x, c.y, c.radius - 2, Math.PI * 0.9, Math.PI * 1.5);
+      ctx.stroke();
+    } else if (c.kind === 'bomb') {
+      ctx.fillStyle = PALETTE.bomb;
+      ctx.beginPath();
+      ctx.arc(c.x, c.y, c.radius, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#555a66';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(c.x, c.y, c.radius - 2, 0, Math.PI * 2);
+      ctx.stroke();
+      // Fuse spark while lit.
+      if (c.lit) {
+        const flicker = 3 + Math.random() * 4;
+        ctx.fillStyle = '#ffd94a';
+        ctx.beginPath();
+        ctx.arc(c.x + 10, c.y - c.radius - 2, flicker, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        ctx.strokeStyle = PALETTE.bombFuse;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(c.x + 8, c.y - c.radius + 2);
+        ctx.quadraticCurveTo(c.x + 16, c.y - c.radius - 10, c.x + 22, c.y - c.radius - 6);
+        ctx.stroke();
+      }
+    }
   }
-  for (const stick of physics.sticks) {
-    if (stick.kind !== 'rope') drawBeam(ctx, stick);
-  }
-  for (const part of physics.parts) {
-    if (part.kind === 'wheel') drawWheel(ctx, part);
-    if (part.kind === 'ball') drawBall(ctx, part);
-    if (part.kind === 'box') drawBox(ctx, part);
-    if (part.kind === 'bomb') drawBomb(ctx, part);
-  }
-  // Ghost beam while the player drags one out.
-  const drag = game.input.drag;
-  if (drag) {
-    const snapped = game.input.snapPoint(game.input.mouse.x, game.input.mouse.y);
-    ctx.strokeStyle = PALETTE.ghost;
-    ctx.lineWidth = drag.kind === 'steel' ? 5 : 8;
-    ctx.setLineDash([8, 6]);
-    ctx.beginPath();
-    ctx.moveTo(drag.x1, drag.y1);
-    ctx.lineTo(snapped.x, snapped.y);
-    ctx.stroke();
-    ctx.setLineDash([]);
-    ctx.fillStyle = PALETTE.ghost;
-    ctx.beginPath();
-    ctx.arc(snapped.x, snapped.y, 5, 0, Math.PI * 2);
-    ctx.fill();
-  }
-  // Hover joint highlight: shows the player exactly where a beam will snap.
-  const hover = game.input.hoverPart;
-  if (hover && !game.running) {
-    ctx.strokeStyle = PALETTE.accent;
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.arc(hover.x, hover.y, 12, 0, Math.PI * 2);
-    ctx.stroke();
-  }
-  // Particles: splinters and smoke from breaks and booms.
-  for (const particle of game.effects) {
-    ctx.globalAlpha = Math.max(0, particle.life / particle.maxLife);
-    ctx.fillStyle = particle.color;
-    ctx.fillRect(particle.x - 2, particle.y - 2, 4, 4);
+  // Particles: splinters and explosion embers.
+  for (const pt of world.particles) {
+    ctx.globalAlpha = Math.max(0, pt.life / pt.maxLife);
+    ctx.fillStyle = pt.color;
+    ctx.fillRect(pt.x - pt.size / 2, pt.y - pt.size / 2, pt.size, pt.size);
   }
   ctx.globalAlpha = 1;
 }
 
-function drawHud(ctx, game) {
-  ctx.fillStyle = 'rgba(16, 22, 30, 0.72)';
-  ctx.fillRect(0, 0, FIELD.width, 44);
-  for (const tab of challengeTabs()) {
-    const active = game.challengeId === tab.id;
-    ctx.fillStyle = active ? PALETTE.accent : 'rgba(255,255,255,0.12)';
-    roundRect(ctx, tab.x, tab.y, tab.w, tab.h, 6);
+function drawGhost(ctx, ui) {
+  if (!ui.dragging || ui.dragStart === null) return;
+  const tool = ui.tool;
+  ctx.save();
+  ctx.strokeStyle = PALETTE.ghost;
+  ctx.fillStyle = 'rgba(255,255,255,0.18)';
+  ctx.lineWidth = 3;
+  ctx.setLineDash([8, 6]);
+  if (tool.kind === 'beam' || tool.kind === 'rope') {
+    ctx.beginPath();
+    ctx.moveTo(ui.dragStart.x, ui.dragStart.y);
+    ctx.lineTo(ui.mouse.x, ui.mouse.y);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(ui.dragStart.x, ui.dragStart.y, 6, 0, Math.PI * 2);
+    ctx.arc(ui.mouse.x, ui.mouse.y, 6, 0, Math.PI * 2);
     ctx.fill();
-    ctx.fillStyle = active ? '#1d1005' : PALETTE.text;
-    ctx.font = 'bold 13px sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillText(tab.label, tab.x + tab.w / 2, tab.y + 21);
+  } else if (tool.kind === 'wheel' || tool.kind === 'ball' || tool.kind === 'bomb') {
+    const r = tool.kind === 'wheel' ? 22 : tool.kind === 'ball' ? 15 : 16;
+    ctx.beginPath();
+    ctx.arc(ui.mouse.x, ui.mouse.y, r, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.fill();
+  } else if (tool.kind === 'crate') {
+    ctx.strokeRect(ui.mouse.x - 23, ui.mouse.y - 23, 46, 46);
+    ctx.fillRect(ui.mouse.x - 23, ui.mouse.y - 23, 46, 46);
   }
-  const challenge = CHALLENGES.find((c) => c.id === game.challengeId);
-  ctx.fillStyle = PALETTE.text;
-  ctx.font = '13px sans-serif';
-  ctx.textAlign = 'left';
-  ctx.fillText(challenge.goal, 348, 27);
-  for (const button of controlButtons()) {
-    const on = button.id === 'run' && game.running;
-    ctx.fillStyle = on ? '#58b368' : 'rgba(255,255,255,0.12)';
-    roundRect(ctx, button.x, button.y, button.w, button.h, 6);
+  ctx.restore();
+}
+
+function drawToolbar(ctx, ui) {
+  ctx.fillStyle = 'rgba(16, 22, 36, 0.92)';
+  ctx.fillRect(0, 0, WORLD_WIDTH, TOOLBAR_HEIGHT);
+  ctx.fillStyle = 'rgba(255,255,255,0.08)';
+  ctx.fillRect(0, TOOLBAR_HEIGHT - 2, WORLD_WIDTH, 2);
+  const slotW = 104;
+  const startX = 12;
+  TOOLS.forEach((tool, i) => {
+    const x = startX + i * slotW;
+    const y = 6;
+    const w = 96;
+    const h = 52;
+    const selected = ui.tool.id === tool.id;
+    ctx.fillStyle = selected ? '#ffd94a' : 'rgba(255,255,255,0.10)';
+    roundRect(ctx, x, y, w, h, 8);
     ctx.fill();
-    ctx.fillStyle = on ? '#0d2412' : PALETTE.text;
+    if (selected) {
+      ctx.strokeStyle = '#fff3c4';
+      ctx.lineWidth = 2;
+      roundRect(ctx, x, y, w, h, 8);
+      ctx.stroke();
+    }
+    // Tiny drawn icon for the tool.
+    const cx = x + 20;
+    const cy = y + 26;
+    ctx.strokeStyle = selected ? '#1d2b4a' : '#f4f1e6';
+    ctx.fillStyle = selected ? '#1d2b4a' : '#f4f1e6';
+    ctx.lineWidth = 3;
+    ctx.lineCap = 'round';
+    if (tool.kind === 'beam') {
+      ctx.beginPath();
+      ctx.moveTo(cx - 10, cy + 6);
+      ctx.lineTo(cx + 10, cy - 6);
+      ctx.stroke();
+    } else if (tool.kind === 'rope') {
+      ctx.beginPath();
+      ctx.moveTo(cx - 10, cy - 8);
+      ctx.quadraticCurveTo(cx, cy + 12, cx + 10, cy - 8);
+      ctx.stroke();
+    } else if (tool.kind === 'wheel') {
+      ctx.beginPath();
+      ctx.arc(cx, cy, 10, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(cx, cy, 3, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (tool.kind === 'ball') {
+      ctx.beginPath();
+      ctx.arc(cx, cy, 9, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (tool.kind === 'crate') {
+      ctx.strokeRect(cx - 9, cy - 9, 18, 18);
+      ctx.beginPath();
+      ctx.moveTo(cx - 9, cy - 9);
+      ctx.lineTo(cx + 9, cy + 9);
+      ctx.moveTo(cx + 9, cy - 9);
+      ctx.lineTo(cx - 9, cy + 9);
+      ctx.stroke();
+    } else if (tool.kind === 'bomb') {
+      ctx.beginPath();
+      ctx.arc(cx, cy + 2, 8, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.moveTo(cx + 5, cy - 5);
+      ctx.lineTo(cx + 10, cy - 10);
+      ctx.stroke();
+    } else if (tool.kind === 'pin') {
+      ctx.beginPath();
+      ctx.arc(cx, cy, 6, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.moveTo(cx, cy - 12);
+      ctx.lineTo(cx, cy + 12);
+      ctx.stroke();
+    } else if (tool.kind === 'grab') {
+      ctx.beginPath();
+      ctx.moveTo(cx - 8, cy + 8);
+      ctx.lineTo(cx + 8, cy - 8);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(cx + 8, cy - 8);
+      ctx.lineTo(cx + 2, cy - 8);
+      ctx.moveTo(cx + 8, cy - 8);
+      ctx.lineTo(cx + 8, cy - 2);
+      ctx.stroke();
+    } else if (tool.kind === 'erase') {
+      ctx.beginPath();
+      ctx.moveTo(cx - 8, cy - 8);
+      ctx.lineTo(cx + 8, cy + 8);
+      ctx.moveTo(cx + 8, cy - 8);
+      ctx.lineTo(cx - 8, cy + 8);
+      ctx.stroke();
+    }
     ctx.font = 'bold 12px sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillText(button.id === 'run' ? (game.running ? 'PAUSE' : 'RUN') : button.label, button.x + button.w / 2, button.y + 21);
-  }
-  // Score line: stars earned, parts placed, wind and gravity state. It drops below
-  // the banner when one is showing, so the two never print over each other.
-  ctx.fillStyle = PALETTE.textDim;
-  ctx.font = '12px sans-serif';
-  ctx.textAlign = 'right';
-  const stars = game.stars.map((s) => (s ? '★' : '☆')).join(' ');
-  ctx.fillText(
-    `${stars}   parts ${game.physics.parts.length}   gravity ${game.gravityOn ? 'ON' : 'OFF'}   wind ${game.wind ? 'ON' : 'OFF'}`,
-    FIELD.width - 12, game.banner ? 100 : 60,
-  );
-  // Banner: challenge complete, or a hint line while building.
-  if (game.banner) {
-    ctx.fillStyle = 'rgba(20, 32, 20, 0.85)';
-    roundRect(ctx, FIELD.width / 2 - 260, 56, 520, 34, 8);
-    ctx.fill();
-    ctx.fillStyle = '#bfe9c3';
-    ctx.font = 'bold 15px sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillText(game.banner, FIELD.width / 2, 78);
-  } else if (!game.running) {
-    ctx.fillStyle = 'rgba(242, 234, 216, 0.85)';
-    ctx.font = '13px sans-serif';
-    ctx.textAlign = 'center';
-    const tool = game.tool();
-    ctx.fillText(`${tool.hint} — Space: run/pause · R: clear · T: test ball`, FIELD.width / 2, 66);
-  }
-}
-
-function drawToolbar(ctx, game) {
-  ctx.fillStyle = PALETTE.toolbar;
-  ctx.fillRect(0, TOOLBAR.y, FIELD.width, TOOLBAR.height);
-  ctx.fillStyle = PALETTE.toolbarEdge;
-  ctx.fillRect(0, TOOLBAR.y, FIELD.width, 2);
-  for (const button of toolbarButtons()) {
-    const active = game.toolId === button.tool.id;
-    ctx.fillStyle = active ? PALETTE.accent : 'rgba(255,255,255,0.08)';
-    roundRect(ctx, button.x, button.y, button.w, button.h, 8);
-    ctx.fill();
-    ctx.fillStyle = active ? '#1d1005' : PALETTE.text;
-    ctx.font = 'bold 14px sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillText(button.tool.label, button.x + button.w / 2, button.y + 22);
+    ctx.textAlign = 'left';
+    ctx.fillStyle = selected ? '#1d2b4a' : PALETTE.text;
+    ctx.fillText(tool.label, x + 38, y + 22);
     ctx.font = '11px sans-serif';
-    ctx.fillStyle = active ? '#1d1005' : PALETTE.textDim;
-    ctx.fillText(`[${button.tool.key}]`, button.x + button.w / 2, button.y + 38);
-  }
-  ctx.fillStyle = PALETTE.textDim;
-  ctx.font = 'bold 13px sans-serif';
-  ctx.textAlign = 'right';
-  ctx.fillText('TUMBLEWORKS', FIELD.width - 14, TOOLBAR.y + 40);
+    ctx.fillStyle = selected ? 'rgba(29,43,74,0.75)' : PALETTE.textDim;
+    ctx.fillText(`[${tool.key}]`, x + 38, y + 40);
+  });
+  // Mode + run button on the right.
+  const bx = WORLD_WIDTH - 132;
+  ctx.fillStyle = ui.world.mode === 'run' ? '#e4572e' : '#57a773';
+  roundRect(ctx, bx, 8, 120, 48, 8);
+  ctx.fill();
+  ctx.fillStyle = '#ffffff';
+  ctx.font = 'bold 15px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText(ui.world.mode === 'run' ? '■ STOP' : '▶ RUN', bx + 60, 38);
 }
 
-/** One full frame: sky, yard, parts, effects, HUD, toolbar. */
-export function render(ctx, game) {
-  drawSky(ctx);
-  drawTerrain(ctx, game);
-  drawParts(ctx, game);
-  drawHud(ctx, game);
-  drawToolbar(ctx, game);
+function drawHud(ctx, world, ui) {
+  ctx.textAlign = 'left';
+  ctx.font = 'bold 20px sans-serif';
+  ctx.fillStyle = PALETTE.text;
+  ctx.shadowColor = 'rgba(0,0,0,0.5)';
+  ctx.shadowBlur = 4;
+  ctx.fillText('TUMBLEWORKS', 16, TOOLBAR_HEIGHT + 28);
+  ctx.font = '14px sans-serif';
+  ctx.fillStyle = PALETTE.textDim;
+  ctx.fillText(`Score ${world.score}   Parts ${world.partsBuilt}`, 16, TOOLBAR_HEIGHT + 50);
+  ctx.shadowBlur = 0;
+
+  // Challenge list, top right.
+  const panelX = WORLD_WIDTH - 268;
+  const panelY = TOOLBAR_HEIGHT + 12;
+  ctx.fillStyle = 'rgba(16, 22, 36, 0.78)';
+  roundRect(ctx, panelX, panelY, 252, 96, 10);
+  ctx.fill();
+  ctx.font = 'bold 13px sans-serif';
+  ctx.fillStyle = PALETTE.text;
+  ctx.fillText('CHALLENGES', panelX + 14, panelY + 20);
+  const entries = Object.entries(world.challenges);
+  entries.forEach(([key, c], i) => {
+    const y = panelY + 42 + i * 20;
+    ctx.font = '13px sans-serif';
+    ctx.fillStyle = c.done ? '#8fe388' : PALETTE.textDim;
+    ctx.fillText(c.done ? '✓' : '○', panelX + 14, y);
+    ctx.fillStyle = c.done ? '#d8ffd2' : PALETTE.text;
+    ctx.fillText(`${c.name} — ${c.hint}`, panelX + 32, y);
+    void key;
+  });
+
+  // Toggles line under the title.
+  ctx.font = '12px sans-serif';
+  ctx.fillStyle = PALETTE.textDim;
+  const toggles = [
+    `Gravity ${world.gravityOn ? 'ON' : 'OFF'} [G]`,
+    `Wind ${world.windOn ? 'ON' : 'OFF'} [W]`,
+    `Space: Run/Build`,
+    `R: Reset  C: Clear`,
+  ].join('    ');
+  ctx.fillText(toggles, 16, TOOLBAR_HEIGHT + 72);
+
+  // Current tool hint at the bottom.
+  ctx.textAlign = 'center';
+  ctx.font = '13px sans-serif';
+  ctx.fillStyle = 'rgba(244, 241, 230, 0.85)';
+  ctx.fillText(ui.tool.hint, WORLD_WIDTH / 2, WORLD_HEIGHT - 12);
+
+  // Banner for a finished challenge.
+  if (world.banner && world.time < world.bannerUntil) {
+    const alpha = Math.min(1, (world.bannerUntil - world.time) / 30);
+    ctx.globalAlpha = alpha;
+    ctx.font = 'bold 26px sans-serif';
+    ctx.fillStyle = PALETTE.banner;
+    ctx.shadowColor = 'rgba(0,0,0,0.6)';
+    ctx.shadowBlur = 8;
+    ctx.fillText(world.banner, WORLD_WIDTH / 2, 150);
+    ctx.shadowBlur = 0;
+    ctx.globalAlpha = 1;
+  }
+
+  // Build-mode watermark so the mode is obvious in every screenshot.
+  if (world.mode === 'build') {
+    ctx.textAlign = 'right';
+    ctx.font = 'bold 13px sans-serif';
+    ctx.fillStyle = 'rgba(244, 241, 230, 0.6)';
+    ctx.fillText('BUILD MODE — press Space to run', WORLD_WIDTH - 16, WORLD_HEIGHT - 12);
+  }
+}
+
+export function render(ctx, world, ui) {
+  ctx.save();
+  if (world.shake > 0.5) {
+    ctx.translate((Math.random() - 0.5) * world.shake, (Math.random() - 0.5) * world.shake);
+  }
+  drawSky(ctx, world);
+  drawGround(ctx, world);
+  drawStar(ctx, world);
+  drawBasket(ctx, world);
+  drawParts(ctx, world);
+  drawGhost(ctx, ui);
+  ctx.restore();
+  drawToolbar(ctx, ui);
+  drawHud(ctx, world, ui);
 }

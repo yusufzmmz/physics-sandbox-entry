@@ -1,43 +1,30 @@
-// Tumbleworks — boot: build the game, wire the input, and run the fixed-step loop.
-// With ?shot=<name> in the URL the game stages one deterministic screenshot scene,
-// steps it forward, draws a single frame and stops — that is how the screenshots in
-// screenshots/ were taken, straight from this code.
+// Tumbleworks — bootstrap: find the canvas, build the game, and either play
+// it live or render one deterministic screenshot scene.
+// A screenshot scene is picked with ?shot=<name>&seed=<n>; the game builds
+// it, settles it for a fixed number of steps, draws it once and stops, then
+// sets window.__shotReady so a capture script knows the frame is final.
 
-import { FIELD, STEP } from './config.js';
-import { createGame } from './game.js';
-import { createInput } from './input.js';
-import { stageShot } from './shots.js';
+import { Game } from './game.js';
+import { WORLD_WIDTH, WORLD_HEIGHT } from './config.js';
 
 const canvas = document.getElementById('game');
+canvas.width = WORLD_WIDTH;
+canvas.height = WORLD_HEIGHT;
+
+const game = new Game(canvas);
+window.__tumbleworks = game;
+
 const params = new URLSearchParams(window.location.search);
-const seed = Number.parseInt(params.get('seed') ?? '1', 10) || 1;
 const shot = params.get('shot');
-
-// Keep the canvas at the field's own size; CSS scales it to the window. Set it before
-// anything draws: resizing a canvas wipes it.
-canvas.width = FIELD.width;
-canvas.height = FIELD.height;
-
-const game = createGame(canvas);
-game.input = createInput(canvas, game);
-game.reset(seed);
-
 if (shot) {
-  stageShot(shot, game);
-  game.draw();
+  // A screenshot frame is exactly the canvas: no footer, no scrollbars.
+  const footer = document.querySelector('footer');
+  if (footer) footer.remove();
+  document.body.style.minHeight = 'auto';
+  canvas.style.width = '1280px';
+  canvas.style.height = '720px';
+  const seed = Number.parseInt(params.get('seed') ?? '1', 10) || 1;
+  game.playShot(shot, seed);
 } else {
-  let last = performance.now();
-  let accumulator = 0;
-  function frame(now) {
-    const elapsed = Math.min(0.1, (now - last) / 1000);
-    last = now;
-    accumulator += elapsed;
-    while (accumulator >= STEP) {
-      game.step(STEP);
-      accumulator -= STEP;
-    }
-    game.draw();
-    requestAnimationFrame(frame);
-  }
-  requestAnimationFrame(frame);
+  game.start();
 }

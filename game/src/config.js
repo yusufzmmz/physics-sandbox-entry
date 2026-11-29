@@ -1,89 +1,86 @@
-// Tumbleworks — one place for every number the game agrees on: field size, physics
-// tuning, materials, tools, palette and challenges. Tweak a value here and the whole
-// sandbox retunes, because nothing else hard-codes a number that lives here.
+// Tumbleworks — configuration: every tunable number of the sandbox in one place.
+// Gravity, wind, tool definitions, palette and challenge geometry live here so
+// the physics, the renderer and the input layer all agree on the same world.
 
-export const FIELD = { width: 1280, height: 720 };
-export const TOOLBAR = { height: 64, y: 720 - 64 };
-export const HUD = { height: 44 };
+export const WORLD_WIDTH = 1280;
+export const WORLD_HEIGHT = 720;
+export const GROUND_Y = 648;
+export const TOOLBAR_HEIGHT = 64;
 
-// Physics: verlet integration on a fixed step, two substeps a frame for stability.
-export const STEP = 1 / 60;
-export const SUBSTEPS = 2;
-export const ITERATIONS = 14;
-export const GRAVITY = 1500; // px / s^2 — heavy enough that drops feel weighty
+// Verlet integration: one fixed step is 1/60 of a second of game time.
+export const STEP_SECONDS = 1 / 60;
+export const GRAVITY = 0.42;
+export const WIND_MAX = 0.12;
+export const CONSTRAINT_ITERATIONS = 12;
 export const AIR_DRAG = 0.999;
-export const GROUND_FRICTION = 0.82;
-export const MAX_PARTICLES = 420;
+export const GROUND_FRICTION = 0.86;
+export const WALL_BOUNCE = 0.35;
 
-// How far a stick may stretch before it snaps, and how stiff it is while it holds.
-export const MATERIALS = {
-  wood: { breakStrain: 0.055, stiffness: 1.0, density: 1.0, color: '#b07a3e', dark: '#8a5c28', label: 'Wood beam' },
-  steel: { breakStrain: 0.16, stiffness: 1.0, density: 2.2, color: '#9aa7b5', dark: '#6d7a88', label: 'Steel beam' },
-  rope: { breakStrain: 0.35, stiffness: 0.9, density: 0.25, color: '#d8c49a', dark: '#a89468', label: 'Rope' },
-  rubber: { breakStrain: 0.3, stiffness: 0.85, density: 0.8, color: '#3f3a44', dark: '#262229', label: 'Ball' },
+// A beam snaps when it is stretched past this fraction of its rest length,
+// or crushed below this fraction. Steel tolerates far more than wood.
+export const WOOD_BREAK_STRETCH = 1.22;
+export const WOOD_BREAK_CRUSH = 0.62;
+export const STEEL_BREAK_STRETCH = 1.45;
+export const STEEL_BREAK_CRUSH = 0.45;
+
+// A rope only pulls when it is taut; slack rope hangs loose and holds nothing.
+export const ROPE_SEGMENTS = 4;
+
+// The chasm the Bridge challenge must cross, and the star the Tower must touch.
+export const CHASM = { x0: 560, x1: 724 };
+export const TOWER_STAR = { x: 640, y: 96, radius: 26 };
+export const BASKET = { x: 1148, y: 584, width: 96, height: 64 };
+export const BRIDGE_TARGET = { x0: 760, x1: 1240 };
+
+// Points for the scoreboard: finishing a challenge, and a bonus for thrift.
+export const SCORE = {
+  tower: 300,
+  bridge: 300,
+  basket: 300,
+  partBonus: 5,
 };
 
-// The toolbar, in order. `key` is the keyboard shortcut for the tool.
-export const TOOLS = [
-  { id: 'wood', key: '1', label: 'Wood', hint: 'Drag to lay a wood beam' },
-  { id: 'steel', key: '2', label: 'Steel', hint: 'Drag to lay a steel beam' },
-  { id: 'rope', key: '3', label: 'Rope', hint: 'Drag to hang a rope' },
-  { id: 'wheel', key: '4', label: 'Wheel', hint: 'Click to drop a wheel' },
-  { id: 'ball', key: '5', label: 'Ball', hint: 'Click to drop a bouncy ball' },
-  { id: 'box', key: '6', label: 'Crate', hint: 'Click to drop a crate' },
-  { id: 'bomb', key: '7', label: 'Bomb', hint: 'Click to place a bomb (booms!)' },
-  { id: 'pin', key: '8', label: 'Pin', hint: 'Click a joint to pin it in place' },
-  { id: 'grab', key: '9', label: 'Grab', hint: 'Drag parts around while it runs' },
-  { id: 'erase', key: '0', label: 'Erase', hint: 'Click a part to remove it' },
-];
-
-// Palette: a dusk workshop — warm wood, slate steel, teal sky.
 export const PALETTE = {
-  skyTop: '#1d2f45',
-  skyMid: '#2c4a63',
-  skyBottom: '#4a6b7a',
-  ground: '#5d4630',
-  groundTop: '#7a5c3d',
-  platform: '#6b5a44',
-  platformTop: '#8d7a5c',
-  star: '#ffd94d',
-  basket: '#e2574c',
-  text: '#f2ead8',
-  textDim: '#b9c4c9',
-  toolbar: '#20262e',
-  toolbarEdge: '#3a434e',
-  accent: '#ffb347',
-  danger: '#ff5a4e',
+  skyTop: '#1d2b4a',
+  skyBottom: '#7fa8c9',
+  ground: '#5d4a33',
+  groundTop: '#7d9b57',
+  wood: '#b07a3e',
+  woodDark: '#7d5426',
+  steel: '#9fb2c8',
+  steelDark: '#5f7288',
+  rope: '#d8c49a',
+  wheel: '#3a3f4a',
+  wheelHub: '#e8b64c',
+  ball: '#e4572e',
+  crate: '#c98f3d',
+  crateDark: '#8a5f22',
+  bomb: '#22242c',
+  bombFuse: '#f2c14e',
+  pin: '#e8e8e8',
   ghost: 'rgba(255, 255, 255, 0.55)',
+  star: '#ffd94a',
+  text: '#f4f1e6',
+  textDim: '#b9c2cc',
+  banner: '#ffd94a',
+  danger: '#ff5340',
 };
 
-// Challenge goals: three different jobs the player can finish with what they build.
-export const CHALLENGES = [
-  {
-    id: 'tower',
-    name: 'Tower: touch the star',
-    short: 'Tower',
-    goal: 'Build a tower tall enough to touch the golden star.',
-    tip: 'Pin beams to the ground, brace with triangles — wood snaps under strain.',
-  },
-  {
-    id: 'bridge',
-    name: 'Bridge: cross the gap',
-    short: 'Bridge',
-    goal: 'Span the pit, then press TEST BALL and roll it to the far side.',
-    tip: 'Steel holds a span; hang the deck from ropes for extra reach.',
-  },
-  {
-    id: 'basket',
-    name: 'Basket: launch the ball',
-    short: 'Basket',
-    goal: 'Build a launcher and lob a ball into the red basket.',
-    tip: 'A catapult arm + a bomb, or a ramp + a fast wheel, both work.',
-  },
+// The ten tools of the toolbar, in the order they appear on screen.
+// `key` is the keyboard shortcut, `kind` is what a click-drag builds.
+export const TOOLS = [
+  { id: 'wood', key: '1', label: 'Wood', kind: 'beam', material: 'wood', hint: 'Drag to lay a wooden beam' },
+  { id: 'steel', key: '2', label: 'Steel', kind: 'beam', material: 'steel', hint: 'Drag to lay a steel beam' },
+  { id: 'rope', key: '3', label: 'Rope', kind: 'rope', material: 'rope', hint: 'Drag to hang a rope' },
+  { id: 'wheel', key: '4', label: 'Wheel', kind: 'wheel', hint: 'Click to drop a wheel' },
+  { id: 'ball', key: '5', label: 'Ball', kind: 'ball', hint: 'Click to drop a bouncy ball' },
+  { id: 'crate', key: '6', label: 'Crate', kind: 'crate', hint: 'Click to drop a crate' },
+  { id: 'bomb', key: '7', label: 'Bomb', kind: 'bomb', hint: 'Click to plant a bomb' },
+  { id: 'pin', key: '8', label: 'Pin', kind: 'pin', hint: 'Click to pin an anchor to the sky' },
+  { id: 'grab', key: '9', label: 'Grab', kind: 'grab', hint: 'Drag parts around while running' },
+  { id: 'erase', key: '0', label: 'Erase', kind: 'erase', hint: 'Click a part to remove it' },
 ];
 
-export const SNAP = 10; // build grid, px
-export const SNAP_JOINT = 20; // snap a beam end to a nearby joint, px
-export const BOMB_FUSE = 1.6; // seconds from a hard impact to the boom
-export const BOMB_RADIUS = 150;
-export const BOMB_POWER = 2600;
+export function toolById(id) {
+  return TOOLS.find((t) => t.id === id) ?? TOOLS[0];
+}

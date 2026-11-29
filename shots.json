@@ -1,1 +1,1 @@
-[{"name":"1-cover.jpg","query":"?shot=build&seed=1"},{"name":"2-collapse.jpg","query":"?shot=collapse&seed=1"},{"name":"3-flight.jpg","query":"?shot=flight&seed=1"},{"name":"4-build.jpg","query":"?shot=toolbar&seed=1"}]
+{"1-cover.jpg":"?shot=build&seed=1","2-collapse.jpg":"?shot=collapse&seed=1","3-flight.jpg":"?shot=flight&seed=1","4-build.jpg":"?shot=toolbar&seed=1"}

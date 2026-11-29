@@ -1,18 +1,20 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Tumbleworks — a physics sandbox</title>
 <style>
-  html, body { margin: 0; height: 100%; overflow: hidden; background: #141a21; }
-  #game { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
-  #status { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  html, body { margin: 0; padding: 0; background: #101624; }
+  body { display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 100vh; font-family: system-ui, sans-serif; }
+  canvas { display: block; width: min(1280px, 100vw); height: auto; background: #1d2b4a; }
+  footer { color: #8a97a8; font-size: 12px; padding: 10px; text-align: center; }
+  footer b { color: #f4f1e6; }
 </style>
 </head>
 <body>
-<canvas id="game" width="1280" height="720" aria-label="Tumbleworks: a physics sandbox. Build towers, bridges and wobbly vehicles from beams, wheels, ropes and balls, then run the simulation and watch them stand, roll, or fall apart."></canvas>
-<p id="status" role="status" aria-live="polite"></p>
-<script type="module" src="./src/main.js"></script>
+<canvas id="game" width="1280" height="720"></canvas>
+<footer><b>Tumbleworks</b> — build it, break it, launch it. 10 tools · 3 challenges · Space to run. Keyboard 1–0 picks a tool, G gravity, W wind, R reset, C clear.</footer>
+<script type="module" src="src/main.js"></script>
 </body>
 </html>

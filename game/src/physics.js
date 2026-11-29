@@ -1,311 +1,329 @@
-// Tumbleworks — the physics core: verlet particles, breakable sticks, slack ropes,
-// rolling circles, and collisions against static segments. No library: the whole
-// simulation lives in this file, stepped in fixed substeps so a screenshot scene
-// replays identically every time.
+// Tumbleworks — the physics core: Verlet points, sticks, ropes and circles.
+// No library, no engine: points remember where they were, sticks pull them
+// back to their rest length, and circles roll, bounce and collide. A beam
+// glows with strain and snaps when it is pulled past its limit; a rope only
+// holds when it is taut and goes slack when it is not.
 
-import { GRAVITY, ITERATIONS, MATERIALS, SUBSTEPS } from './config.js';
+import {
+  GRAVITY,
+  WIND_MAX,
+  CONSTRAINT_ITERATIONS,
+  AIR_DRAG,
+  GROUND_FRICTION,
+  WALL_BOUNCE,
+  WOOD_BREAK_STRETCH,
+  WOOD_BREAK_CRUSH,
+  STEEL_BREAK_STRETCH,
+  STEEL_BREAK_CRUSH,
+  WORLD_WIDTH,
+  WORLD_HEIGHT,
+} from './config.js';
 
-let nextParticleId = 1;
-let nextStickId = 1;
-let nextPartId = 1;
+let nextPointId = 1;
+let nextLinkId = 1;
+let nextCircleId = 1;
 
-/** A point mass. `pinned` joints never move; `radius` is for circle collision. */
-export function makeParticle(x, y, { radius = 3, mass = 1, pinned = false } = {}) {
-  return {
-    id: nextParticleId,
-    x, y, px: x, py: y,
-    radius, mass,
-    invMass: pinned ? 0 : 1 / mass,
-    pinned,
-  };
+export function createPoint(x, y, invMass = 1) {
+  return { id: nextPointId++, x, y, px: x, py: y, invMass, radius: 3 };
 }
 
-/**
- * A distance constraint between two particles. `kind` is wood | steel | rope.
- * Wood and steel hold in both directions; a rope only stops stretching — it goes
- * slack instead of pushing. `strain` is measured each step; past `breakStrain`
- * the stick snaps and is reported in the world's `broken` list.
- */
-export function makeStick(a, b, kind = 'wood') {
-  const rest = Math.hypot(b.x - a.x, b.y - a.y);
-  const material = MATERIALS[kind] ?? MATERIALS.wood;
+export function pinPoint(point) {
+  point.invMass = 0;
+  point.px = point.x;
+  point.py = point.y;
+  return point;
+}
+
+// A stick between two points. `kind` is 'wood', 'steel' or 'rope'.
+// `strain` is recomputed every step: 0 at rest, 1 at the breaking point.
+export function createLink(a, b, kind) {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
   return {
-    id: nextStickId,
-    a, b, kind, rest,
-    stiffness: material.stiffness,
-    breakStrain: material.breakStrain,
+    id: nextLinkId++,
+    a,
+    b,
+    kind,
+    rest: Math.hypot(dx, dy),
     strain: 0,
     broken: false,
-    partId: 0,
   };
 }
 
-/** A static line the world collides with: ground, platforms, ramps, walls. */
-export function makeSegment(x1, y1, x2, y2, { oneWay = false } = {}) {
-  return { x1, y1, x2, y2, oneWay };
-}
-
-/**
- * Which side of a segment the yard is on, as the sign of the signed distance along
- * the segment's fixed normal (-dy, dx): -1 when the yard is on the negative side,
- * +1 when on the positive side. A particle that starts on the line itself, or just
- * outside it, is pushed to the yard side. Set by buildTerrain, which knows the yard.
- */
-export function setSegmentInside(seg, insideSign) {
-  seg.insideSign = insideSign;
-  return seg;
-}
-
-/** A visible thing the player built: a set of particles and sticks with one job. */
-export function makePart(kind, particles, sticks, extras = {}) {
+export function createCircle(x, y, radius, kind, options = {}) {
   return {
-    id: nextPartId,
-    kind,
-    particles,
-    sticks,
-    ...extras,
+    id: nextCircleId++,
+    x,
+    y,
+    px: x,
+    py: y,
+    radius,
+    kind, // 'wheel' | 'ball' | 'bomb'
+    invMass: options.invMass ?? 1,
+    restitution: options.restitution ?? 0.45,
+    rolling: options.rolling ?? 0,
+    angle: 0,
+    fuse: kind === 'bomb' ? options.fuse ?? 240 : 0,
+    lit: false,
   };
 }
 
-/** The world the physics steps: particles, sticks, circles and static segments. */
-export function createPhysics() {
-  return {
-    particles: [],
-    sticks: [],
-    circles: [], // { particle, radius, restitution }
-    segments: [],
-    parts: [],
-    broken: [], // sticks that snapped this step, for effects + sound
-    impacts: [], // {x, y, strength} hard hits this step, for sound + sparks
-    addParticle(p) { this.particles.push(p); return p; },
-    addStick(s) { this.sticks.push(s); return s; },
-    addCircle(particle, radius, restitution = 0.45) {
-      const circle = { particle, radius, restitution };
-      this.circles.push(circle);
-      return circle;
-    },
-    addSegment(s) { this.segments.push(s); return s; },
-    addPart(part) {
-      for (const stick of part.sticks) stick.partId = part.id;
-      this.parts.push(part);
-      return part;
-    },
-    removePart(part) {
-      // Joints are shared between beams: only drop a particle no other part still
-      // uses, or the rest of the structure would freeze around a vanished joint.
-      const kept = new Set();
-      for (const other of this.parts) {
-        if (other === part) continue;
-        for (const p of other.particles) kept.add(p);
-      }
-      const particleSet = new Set(part.particles.filter((p) => !kept.has(p)));
-      this.particles = this.particles.filter((p) => !particleSet.has(p));
-      this.sticks = this.sticks.filter((s) => s.partId !== part.id);
-      this.circles = this.circles.filter((c) => !particleSet.has(c.particle));
-      this.parts = this.parts.filter((p) => p !== part);
-    },
-    clearDynamic() {
-      this.particles = [];
-      this.sticks = [];
-      this.circles = [];
-      this.parts = [];
-      this.broken = [];
-      this.impacts = [];
-    },
-  };
+function linkBreakLimits(link) {
+  if (link.kind === 'steel') return { stretch: STEEL_BREAK_STRETCH, crush: STEEL_BREAK_CRUSH };
+  if (link.kind === 'wood') return { stretch: WOOD_BREAK_STRETCH, crush: WOOD_BREAK_CRUSH };
+  return { stretch: Infinity, crush: 0 }; // rope never snaps
 }
 
-function integrate(physics, dt, gravity, wind) {
-  for (const p of physics.particles) {
-    if (p.pinned) continue;
-    const vx = (p.x - p.px) * 0.999;
-    const vy = (p.y - p.py) * 0.999;
+// One fixed step of the world: integrate, satisfy constraints, collide.
+export function stepPhysics(world) {
+  const { points, links, circles, ground } = world;
+  const gravity = world.gravityOn ? GRAVITY * world.gravityScale : 0;
+  const wind = world.windOn ? world.wind * WIND_MAX : 0;
+
+  for (const p of points) {
+    if (p.invMass === 0) continue;
+    const vx = (p.x - p.px) * AIR_DRAG;
+    const vy = (p.y - p.py) * AIR_DRAG;
     p.px = p.x;
     p.py = p.y;
-    p.x += vx + wind * dt * dt;
-    p.y += vy + gravity * dt * dt;
+    p.x += vx + wind;
+    p.y += vy + gravity;
   }
-}
 
-function satisfySticks(physics) {
-  for (const stick of physics.sticks) {
-    if (stick.broken) continue;
-    const { a, b } = stick;
-    const dx = b.x - a.x;
-    const dy = b.y - a.y;
-    const dist = Math.hypot(dx, dy) || 0.0001;
-    const strain = (dist - stick.rest) / stick.rest;
-    stick.strain = strain;
-    if (stick.kind === 'rope') {
-      if (dist <= stick.rest) continue; // rope goes slack, it never pushes
-    } else if (Math.abs(strain) > stick.breakStrain) {
-      stick.broken = true;
-      physics.broken.push(stick);
+  for (const c of circles) {
+    if (c.invMass === 0) continue;
+    const vx = (c.x - c.px) * AIR_DRAG;
+    const vy = (c.y - c.py) * AIR_DRAG;
+    c.px = c.x;
+    c.py = c.y;
+    c.x += vx + wind;
+    c.y += vy + gravity;
+    if (c.kind === 'wheel') c.angle += vx / Math.max(6, c.radius);
+  }
+
+  for (let iter = 0; iter < CONSTRAINT_ITERATIONS; iter++) {
+    for (const link of links) {
+      if (link.broken) continue;
+      solveLink(link, world);
+    }
+    for (const c of circles) collideCircleGround(c, ground);
+    for (const p of points) collidePointGround(p, ground);
+    collideCircles(circles);
+    collidePointsWithCircles(points, circles);
+  }
+
+  // Strain is measured after the solve so the renderer can glow hot beams.
+  for (const link of links) {
+    if (link.broken) {
+      link.strain = 0;
       continue;
     }
-    const diff = (dist - stick.rest) / dist;
-    const totalInv = a.invMass + b.invMass;
-    if (totalInv === 0) continue;
-    const pull = diff * stick.stiffness;
-    const ax = (dx * pull * a.invMass) / totalInv;
-    const ay = (dy * pull * a.invMass) / totalInv;
-    const bx = (dx * pull * b.invMass) / totalInv;
-    const by = (dy * pull * b.invMass) / totalInv;
-    a.x += ax; a.y += ay;
-    b.x -= bx; b.y -= by;
+    const dx = link.b.x - link.a.x;
+    const dy = link.b.y - link.a.y;
+    const dist = Math.hypot(dx, dy) || 0.0001;
+    const ratio = dist / link.rest;
+    const limits = linkBreakLimits(link);
+    link.strain = Math.max(0, (ratio - 1) / (limits.stretch - 1));
+    if (ratio > limits.stretch || ratio < limits.crush) {
+      link.broken = true;
+      world.events.push({ type: 'snap', x: (link.a.x + link.b.x) / 2, y: (link.a.y + link.b.y) / 2, strength: 0.7 });
+      spawnSplinters(world, link);
+    }
   }
-  physics.sticks = physics.sticks.filter((s) => !s.broken);
+
+  // Bombs tick down once lit and blow apart everything nearby.
+  for (const c of circles) {
+    if (c.kind !== 'bomb' || !c.lit) continue;
+    c.fuse -= 1;
+    if (c.fuse <= 0) detonate(world, c);
+  }
+  circles.splice(0, circles.length, ...circles.filter((c) => !c.gone));
+
+  updateParticles(world);
 }
 
-function collideParticleSegment(p, seg, friction, impacts, speedBefore) {
-  const dx = seg.x2 - seg.x1;
-  const dy = seg.y2 - seg.y1;
-  const lenSq = dx * dx + dy * dy || 1;
-  // The segment's fixed unit normal, and the particle's signed distance to its line.
-  const lineX = -dy;
-  const lineY = dx;
-  const len = Math.hypot(lineX, lineY) || 1;
-  const nx0 = lineX / len;
-  const ny0 = lineY / len;
-  const sideNow = (p.x - seg.x1) * nx0 + (p.y - seg.y1) * ny0;
-  const sideBefore = (p.px - seg.x1) * nx0 + (p.py - seg.y1) * ny0;
-  // Closest point on the segment to the particle's current position.
-  let t = ((p.x - seg.x1) * dx + (p.y - seg.y1) * dy) / lenSq;
-  t = Math.max(0, Math.min(1, t));
-  const cx = seg.x1 + dx * t;
-  const cy = seg.y1 + dy * t;
-  const dist = Math.hypot(p.x - cx, p.y - cy);
-  const r = p.radius;
-  if (dist < r) {
-    // One-way platforms only catch a particle coming from the yard side.
-    if (seg.oneWay && sideBefore * (seg.insideSign ?? -1) <= 0) return;
-    // Push out on the side the particle came from. Pushing along the shortest path
-    // would shove a particle that just crossed the line through to the far side —
-    // a box falling onto the floor would sink halfway into it and stay there. When
-    // the particle starts on the line itself, the yard side breaks the tie.
-    let sign;
-    if (Math.abs(sideBefore) > 0.5) sign = sideBefore > 0 ? 1 : -1;
-    else sign = seg.insideSign ?? (sideNow >= 0 ? 1 : -1);
-    p.x = cx + nx0 * sign * r;
-    p.y = cy + ny0 * sign * r;
-    applySurfaceFriction(p, nx0 * sign, ny0 * sign, friction, impacts, speedBefore);
-    return;
-  }
-  // A joint placed just outside the yard (a beam end dragged under the floor line)
-  // is eased back inside instead of being left under the floor.
-  if (
-    seg.insideSign !== undefined &&
-    sideNow * seg.insideSign < 0 &&
-    dist < 16 &&
-    t > 0.02 &&
-    t < 0.98
-  ) {
-    p.x = cx + nx0 * seg.insideSign * r;
-    p.y = cy + ny0 * seg.insideSign * r;
-    applySurfaceFriction(p, nx0 * seg.insideSign, ny0 * seg.insideSign, friction, impacts, speedBefore);
-    return;
-  }
-  // Swept check: a fast particle can jump clean over the thin collision band in one
-  // substep, so if it crossed the segment's line since last frame, push it back out
-  // on the side it came from. The crossing only counts inside the segment's span. A
-  // particle that starts exactly on the line (side zero) has not crossed it — pushing
-  // it then would shove it to the wrong side and trap it under the floor.
-  if (sideNow * sideBefore >= 0) return;
-  if (t <= 0.001 || t >= 0.999) return;
-  const sign = sideBefore >= 0 ? 1 : -1;
-  const ux = nx0 * sign;
-  const uy = ny0 * sign;
-  p.x = cx + ux * r;
-  p.y = cy + uy * r;
-  applySurfaceFriction(p, ux, uy, friction, impacts, speedBefore);
+function solveLink(link, world) {
+  const { a, b } = link;
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const dist = Math.hypot(dx, dy) || 0.0001;
+  // A rope only pulls when it is stretched past its rest length.
+  if (link.kind === 'rope' && dist <= link.rest) return;
+  const diff = (dist - link.rest) / dist;
+  const totalInv = a.invMass + b.invMass;
+  if (totalInv === 0) return;
+  const stiffness = link.kind === 'steel' ? 1 : 0.9;
+  const ax = (dx * diff * stiffness * a.invMass) / totalInv;
+  const ay = (dy * diff * stiffness * a.invMass) / totalInv;
+  const bx = (dx * diff * stiffness * b.invMass) / totalInv;
+  const by = (dy * diff * stiffness * b.invMass) / totalInv;
+  a.x += ax;
+  a.y += ay;
+  b.x -= bx;
+  b.y -= by;
+  void world;
 }
 
-function applySurfaceFriction(p, nx, ny, friction, impacts, speedBefore) {
-  // Friction along the surface: kill some of the tangential velocity.
-  const vx = p.x - p.px;
-  const vy = p.y - p.py;
-  const normalSpeed = vx * nx + vy * ny;
-  const tx = -ny;
-  const ty = nx;
-  const tangentSpeed = vx * tx + vy * ty;
-  const kept = tangentSpeed * friction;
-  p.px = p.x - (nx * Math.min(0, normalSpeed) + tx * kept);
-  p.py = p.y - (ny * Math.min(0, normalSpeed) + ty * kept);
-  const impact = Math.abs(normalSpeed);
-  if (impact > 260 && speedBefore !== undefined) {
-    impacts.push({ x: p.x, y: p.y, strength: Math.min(1, impact / 900) });
+function groundHeightAt(ground, x) {
+  for (const seg of ground) {
+    if (x >= seg.x0 && x <= seg.x1) return seg.y;
+  }
+  return Infinity; // over the chasm: nothing to stand on
+}
+
+function collidePointGround(p, ground) {
+  if (p.invMass === 0) return;
+  const gy = groundHeightAt(ground, p.x);
+  if (p.y + p.radius > gy) {
+    p.y = gy - p.radius;
+    const vx = p.x - p.px;
+    p.px = p.x - vx * GROUND_FRICTION;
+  }
+  if (p.x < p.radius) p.x = p.radius;
+  if (p.x > WORLD_WIDTH - p.radius) p.x = WORLD_WIDTH - p.radius;
+  if (p.y < p.radius) p.y = p.radius;
+}
+
+function collideCircleGround(c, ground) {
+  if (c.invMass === 0) return;
+  const gy = groundHeightAt(ground, c.x);
+  if (c.y + c.radius > gy) {
+    const impact = c.y - c.py;
+    c.y = gy - c.radius;
+    const vx = c.x - c.px;
+    c.py = c.y + impact * c.restitution;
+    c.px = c.x - vx * GROUND_FRICTION;
+    if (c.kind === 'wheel') c.rolling = vx;
+  }
+  if (c.x - c.radius < 0) {
+    c.x = c.radius;
+    c.px = c.x + (c.x - c.px) * WALL_BOUNCE;
+  }
+  if (c.x + c.radius > WORLD_WIDTH) {
+    c.x = WORLD_WIDTH - c.radius;
+    c.px = c.x + (c.x - c.px) * WALL_BOUNCE;
+  }
+  if (c.y - c.radius < 0) {
+    c.y = c.radius;
+    c.py = c.y + (c.y - c.py) * WALL_BOUNCE;
   }
 }
 
-function collideCircles(physics) {
-  const circles = physics.circles;
-  for (let i = 0; i < circles.length; i += 1) {
-    for (let j = i + 1; j < circles.length; j += 1) {
+function collideCircles(circles) {
+  for (let i = 0; i < circles.length; i++) {
+    for (let j = i + 1; j < circles.length; j++) {
       const a = circles[i];
       const b = circles[j];
-      const dx = b.particle.x - a.particle.x;
-      const dy = b.particle.y - a.particle.y;
-      const minDist = a.radius + b.radius;
+      const dx = b.x - a.x;
+      const dy = b.y - a.y;
       const dist = Math.hypot(dx, dy);
-      if (dist >= minDist || dist < 0.0001) continue;
-      const nx = dx / dist;
-      const ny = dy / dist;
-      const overlap = (minDist - dist) / 2;
-      const totalInv = a.particle.invMass + b.particle.invMass;
+      const min = a.radius + b.radius;
+      if (dist === 0 || dist >= min) continue;
+      const push = (min - dist) / dist;
+      const totalInv = a.invMass + b.invMass;
       if (totalInv === 0) continue;
-      const pushA = overlap * (a.particle.invMass / totalInv) * 2;
-      const pushB = overlap * (b.particle.invMass / totalInv) * 2;
-      a.particle.x -= nx * pushA;
-      a.particle.y -= ny * pushA;
-      b.particle.x += nx * pushB;
-      b.particle.y += ny * pushB;
+      const ax = (dx * push * a.invMass) / totalInv;
+      const ay = (dy * push * a.invMass) / totalInv;
+      const bx = (dx * push * b.invMass) / totalInv;
+      const by = (dy * push * b.invMass) / totalInv;
+      a.x -= ax;
+      a.y -= ay;
+      b.x += bx;
+      b.y += by;
     }
   }
 }
 
-function collideParticlesWithSegments(physics, friction) {
-  for (const p of physics.particles) {
-    if (p.pinned) continue;
-    const speedBefore = Math.hypot(p.x - p.px, p.y - p.py);
-    for (const seg of physics.segments) {
-      collideParticleSegment(p, seg, friction, physics.impacts, speedBefore);
+function collidePointsWithCircles(points, circles) {
+  for (const p of points) {
+    if (p.invMass === 0) continue;
+    for (const c of circles) {
+      const dx = p.x - c.x;
+      const dy = p.y - c.y;
+      const dist = Math.hypot(dx, dy);
+      const min = c.radius + p.radius;
+      if (dist === 0 || dist >= min) continue;
+      const push = (min - dist) / dist;
+      p.x += dx * push;
+      p.y += dy * push;
     }
   }
 }
 
-/** Advance the world by `dt` seconds (one fixed frame). The caller reads `broken` and `impacts` after. */
-export function stepPhysics(physics, dt, { gravity = GRAVITY, wind = 0, friction = 0.86 } = {}) {
-  physics.broken = [];
-  physics.impacts = [];
-  const sub = dt / SUBSTEPS;
-  for (let s = 0; s < SUBSTEPS; s += 1) {
-    integrate(physics, sub, gravity, wind);
-    for (let i = 0; i < ITERATIONS; i += 1) satisfySticks(physics);
-    collideParticlesWithSegments(physics, friction);
-    collideCircles(physics);
+function spawnSplinters(world, link) {
+  const mx = (link.a.x + link.b.x) / 2;
+  const my = (link.a.y + link.b.y) / 2;
+  for (let i = 0; i < 8; i++) {
+    world.particles.push({
+      x: mx,
+      y: my,
+      vx: (world.rng() - 0.5) * 5,
+      vy: (world.rng() - 0.7) * 4,
+      life: 30 + world.rng() * 20,
+      maxLife: 50,
+      size: 2 + world.rng() * 3,
+      color: link.kind === 'steel' ? '#9fb2c8' : '#b07a3e',
+    });
   }
 }
 
-/** The centre of a part, for labels, goals and framing. */
-export function partCentre(part) {
-  let x = 0;
-  let y = 0;
-  for (const p of part.particles) { x += p.x; y += p.y; }
-  const n = Math.max(1, part.particles.length);
-  return { x: x / n, y: y / n };
+export function detonate(world, bomb) {
+  bomb.gone = true;
+  const radius = 190;
+  const blast = 16;
+  for (const p of world.points) {
+    if (p.invMass === 0) continue;
+    const dx = p.x - bomb.x;
+    const dy = p.y - bomb.y;
+    const dist = Math.hypot(dx, dy) || 1;
+    if (dist > radius) continue;
+    const force = blast * (1 - dist / radius);
+    p.px = p.x - (dx / dist) * force;
+    p.py = p.y - (dy / dist) * force - force * 0.4;
+  }
+  for (const c of world.circles) {
+    if (c === bomb || c.invMass === 0) continue;
+    const dx = c.x - bomb.x;
+    const dy = c.y - bomb.y;
+    const dist = Math.hypot(dx, dy) || 1;
+    if (dist > radius) continue;
+    const force = blast * (1 - dist / radius);
+    c.px = c.x - (dx / dist) * force;
+    c.py = c.y - (dy / dist) * force - force * 0.4;
+  }
+  // The shockwave snaps weak beams outright.
+  for (const link of world.links) {
+    if (link.broken) continue;
+    const mx = (link.a.x + link.b.x) / 2;
+    const my = (link.a.y + link.b.y) / 2;
+    const dist = Math.hypot(mx - bomb.x, my - bomb.y);
+    if (dist < radius * 0.55 && link.kind === 'wood') link.broken = true;
+  }
+  for (let i = 0; i < 42; i++) {
+    const angle = world.rng() * Math.PI * 2;
+    const speed = 2 + world.rng() * 9;
+    world.particles.push({
+      x: bomb.x,
+      y: bomb.y,
+      vx: Math.cos(angle) * speed,
+      vy: Math.sin(angle) * speed - 2,
+      life: 26 + world.rng() * 26,
+      maxLife: 52,
+      size: 3 + world.rng() * 5,
+      color: world.rng() < 0.5 ? '#ff8c2e' : '#ffd94a',
+    });
+  }
+  world.events.push({ type: 'boom', x: bomb.x, y: bomb.y, strength: 1 });
+  world.shake = 14;
 }
 
-/** Apply a radial blast: particles near (x, y) are shoved away from it. */
-export function explode(physics, x, y, radius, power) {
-  for (const p of physics.particles) {
-    if (p.pinned) continue;
-    const dx = p.x - x;
-    const dy = p.y - y;
-    const dist = Math.hypot(dx, dy);
-    if (dist > radius || dist < 1) continue;
-    const falloff = 1 - dist / radius;
-    const force = (power * falloff) / 60;
-    p.px -= (dx / dist) * force;
-    p.py -= (dy / dist) * force - force * 0.35;
+function updateParticles(world) {
+  for (const pt of world.particles) {
+    pt.x += pt.vx;
+    pt.y += pt.vy;
+    pt.vy += 0.25;
+    pt.life -= 1;
   }
+  world.particles = world.particles.filter((pt) => pt.life > 0 && pt.y < WORLD_HEIGHT + 40);
+  if (world.shake > 0) world.shake *= 0.86;
 }

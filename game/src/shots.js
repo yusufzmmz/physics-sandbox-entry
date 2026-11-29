@@ -1,155 +1,142 @@
-// Tumbleworks — screenshot scenes behind ?shot=build|collapse|flight|toolbar. Each one
-// builds a real yard with the same part factories the player uses, then steps the real
-// simulation forward a fixed number of frames, so every screenshot is a genuine frame
-// of play and the same seed always gives the same frame.
+// Tumbleworks — deterministic screenshot scenes.
+// Each shot is a fixed recipe: the same seed always builds the same scene,
+// and the game then settles it for a fixed number of steps, so the captured
+// frame is identical on every machine. The four shots are the game's cover
+// (a crane, a tower and a crate on a rope), a collapse (a wrecking ball
+// smashing a crate tower), a flight (a wheeled cart sailing over the chasm)
+// and a build (a half-finished bridge with a ghost beam mid-drag).
 
-import { STEP } from './config.js';
-import { makeRandom } from './random.js';
+import { createLink } from './physics.js';
 import {
-  buildBeam,
-  buildRope,
-  spawnBall,
-  spawnBomb,
-  spawnBox,
-  spawnWheel,
+  makeBeam,
+  makeRope,
+  makeWheel,
+  makeBall,
+  makeCrate,
+  makeBomb,
+  makePin,
 } from './parts.js';
-import { makeStick } from './physics.js';
-import { GROUND_Y, PIT } from './world.js';
+import { toolById } from './config.js';
 
-function fling(part, vx, vy) {
-  if (!part) return;
-  // Give a part an initial velocity by offsetting where it was last frame.
-  for (const p of part.particles) {
-    p.px = p.x - vx * STEP;
-    p.py = p.y - vy * STEP;
-  }
+// Give a point or a circle a velocity in Verlet terms: where it was last
+// step is where it is now, minus the velocity.
+function fling(body, vx, vy) {
+  body.px = body.x - vx;
+  body.py = body.y - vy;
 }
 
-/** A tall, narrow tower of crates and beams, ready to be knocked over. */
-function buildTallTower(game) {
-  const physics = game.physics;
-  const base = 300;
-  for (let level = 0; level < 4; level += 1) {
-    const y = GROUND_Y - 22 - level * 46;
-    spawnBox(physics, base, y, 44);
-  }
-  buildBeam(physics, base - 60, GROUND_Y, base - 22, GROUND_Y - 180, 'wood');
-  buildBeam(physics, base + 60, GROUND_Y, base + 22, GROUND_Y - 180, 'wood');
-  buildBeam(physics, base - 22, GROUND_Y - 180, base + 22, GROUND_Y - 180, 'wood');
-  buildBeam(physics, base - 22, GROUND_Y - 180, base, GROUND_Y - 240, 'wood');
-  buildBeam(physics, base + 22, GROUND_Y - 180, base, GROUND_Y - 240, 'wood');
+function flingPart(part, vx, vy) {
+  for (const p of part.points) fling(p, vx, vy);
+  for (const c of part.circles) fling(c, vx, vy);
 }
 
-/** A two-wheel cart with a crate on top, the kind of vehicle players build. */
-function buildCart(game, x, y) {
-  const physics = game.physics;
-  const parts = [];
-  const front = spawnWheel(physics, x + 52, y, 24);
-  const rear = spawnWheel(physics, x - 52, y, 24);
-  parts.push(front, rear);
-  const deckA = front.particles[0];
-  const deckB = rear.particles[0];
-  const crate = spawnBox(physics, x, y - 74, 40);
-  parts.push(crate);
-  // The deck and the braces meet the wheel centres and the crate's bottom corners
-  // exactly, so getJoint shares those joints and the cart holds together as one
-  // vehicle. An endpoint a few pixels off would leave the deck floating free.
-  parts.push(buildBeam(physics, deckA.x, deckA.y, deckB.x, deckB.y, 'steel'));
-  parts.push(buildBeam(physics, deckA.x, deckA.y, crate.particles[2].x, crate.particles[2].y, 'wood'));
-  parts.push(buildBeam(physics, deckB.x, deckB.y, crate.particles[3].x, crate.particles[3].y, 'wood'));
-  return parts;
+// Join two existing points with a stick, e.g. a rope to a crate it carries.
+function tie(world, a, b, kind = 'wood') {
+  const link = createLink(a, b, kind);
+  world.links.push(link);
+  return link;
 }
 
-/**
- * Stage the named scene on `game` (already reset with the seed) and leave it
- * drawn-ready. Returns nothing; the caller renders one frame.
- */
-export function stageShot(name, game) {
-  const physics = game.physics;
-  const random = makeRandom(game.seed);
-  void random;
-  if (name === 'collapse') {
-    game.selectChallenge('tower');
-    game.selectTool('ball');
-    buildTallTower(game);
-    // The wrecking ball arcs in from the right and smashes the tower's middle.
-    const wrecking = spawnBall(physics, 520, 280, 26);
-    fling(wrecking, -320, -60);
-    const second = spawnBall(physics, 480, 160, 20);
-    fling(second, -220, 0);
-    game.running = true;
-    // Capture mid-collapse: the tower is toppling and debris is still in the air.
-    for (let i = 0; i < 55; i += 1) game.step(STEP);
-    return;
+// 1-cover: a crane lifts a crate on a rope beside a tower reaching for the
+// star, with a wheel and a ball waiting on the ground.
+function shotBuild(game) {
+  const world = game.world;
+  world.mode = 'build';
+  const pin = makePin(world, 280, 170);
+  const arm = makeBeam(world, 280, 170, 500, 270, 'steel');
+  tie(world, pin.points[0], arm.points[0], 'steel');
+  const jib = makeBeam(world, 500, 270, 350, 380, 'steel');
+  tie(world, arm.points[1], jib.points[0], 'steel');
+  const rope = makeRope(world, 500, 270, 500, 400);
+  tie(world, arm.points[1], rope.points[0], 'rope');
+  const crate = makeCrate(world, 500, 445, 46);
+  tie(world, rope.points[rope.points.length - 1], crate.points[0], 'rope');
+
+  // The tower: a stack of crates braced with wood, topped by a steel mast.
+  let y = 625;
+  for (let i = 0; i < 5; i++) {
+    makeCrate(world, 640, y, 46);
+    y -= 46;
   }
-  if (name === 'flight') {
-    game.selectChallenge('basket');
-    game.selectTool('wheel');
-    // Clear the demo wheel and ball from the launch zone, or they tangle the cart.
-    for (const part of [...game.physics.parts]) {
-      const centre = part.particles[0];
-      if ((part.kind === 'wheel' || part.kind === 'ball') && centre.x > 300 && centre.x < 500) {
-        game.physics.removePart(part);
-      }
-    }
-    // Launched from the left, the cart sails over the pit mid-flight.
-    const cart = buildCart(game, 400, 588);
-    for (const part of cart) fling(part, 620, -520);
-    const ball = spawnBall(physics, 400, 470, 15);
-    fling(ball, 500, -420);
-    game.running = true;
-    for (let i = 0; i < 22; i += 1) game.step(STEP);
-    return;
+  makeBeam(world, 596, 602, 684, 510, 'wood');
+  makeBeam(world, 684, 602, 596, 510, 'wood');
+  const mast = makeBeam(world, 640, 418, 640, 140, 'steel');
+  void mast;
+  makeWheel(world, 880, 626, 22);
+  makeBall(world, 960, 620, 15);
+  makeBomb(world, 1060, 630);
+  world.partsBuilt = 12;
+}
+
+// 2-collapse: a wrecking ball arcs into a crate tower on the far bank.
+function shotCollapse(game) {
+  const world = game.world;
+  world.mode = 'run';
+  let y = 625;
+  for (let i = 0; i < 5; i++) {
+    makeCrate(world, 790, y, 46);
+    y -= 46;
   }
-  if (name === 'toolbar') {
-    game.selectChallenge('bridge');
-    game.selectTool('steel');
-    // A bridge half across the pit, with the player mid-drag on the next beam.
-    buildBeam(physics, PIT.x1 - 40, GROUND_Y, PIT.x1 + 60, GROUND_Y - 8, 'steel');
-    buildBeam(physics, PIT.x1 + 60, GROUND_Y - 8, PIT.x1 + 140, GROUND_Y - 4, 'steel');
-    buildBeam(physics, PIT.x1 - 40, GROUND_Y, PIT.x1 + 60, GROUND_Y - 46, 'wood');
-    buildRope(physics, PIT.x1 - 40, GROUND_Y - 46, PIT.x1 + 140, GROUND_Y - 4);
-    spawnWheel(physics, 460, 580);
-    spawnBall(physics, 380, 540, 14);
-    game.input.drag = { kind: 'steel', x1: PIT.x1 + 140, y1: GROUND_Y - 4, joint: null };
-    game.input.mouse.x = PIT.x1 + 220;
-    game.input.mouse.y = GROUND_Y - 6;
-    game.running = false;
-    game.draw();
-    return;
-  }
-  // Default: the cover — a busy yard in motion. Crane, tower, bridge, rolling wheel.
-  game.selectChallenge('tower');
-  game.selectTool('wood');
-  const mast = buildBeam(physics, 480, GROUND_Y, 480, 420, 'steel');
-  mast.particles[0].pinned = true;
-  mast.particles[0].invMass = 0;
-  // A back-stay triangulates the mast: one pin at its foot cannot hold a leaning load.
-  const stay = buildBeam(physics, 480, 420, 360, GROUND_Y, 'steel');
-  stay.particles[1].pinned = true;
-  stay.particles[1].invMass = 0;
-  // A proper jib truss: apex above the pivot, tie-bar down to the jib tip, jib level.
-  // (A rope on the jib's third side would sag — the triangle must be beams.)
-  buildBeam(physics, 480, 420, 480, 340, 'steel');
-  buildBeam(physics, 480, 340, 620, 420, 'steel');
-  buildBeam(physics, 480, 420, 620, 420, 'steel');
-  // A second back-stay from the apex: the jib triangle hangs off the pivot alone
-  // otherwise, and the whole crane would swing around it like a pendulum.
-  const stay2 = buildBeam(physics, 480, 340, 300, GROUND_Y, 'steel');
-  stay2.particles[1].pinned = true;
-  stay2.particles[1].invMass = 0;
-  const craneRope = buildRope(physics, 620, 420, 620, 520);
-  const crate = spawnBox(physics, 620, 545, 44);
-  // Tie the rope's end to the crate's top corner so the crane really holds it.
-  const tie = makeStick(craneRope.particles[craneRope.particles.length - 1], crate.particles[0], 'rope');
-  physics.addStick(tie);
-  buildBeam(physics, 860, GROUND_Y, 980, GROUND_Y - 10, 'wood');
-  const wheel = spawnWheel(physics, 1020, 560);
-  fling(wheel, 260, 0);
-  const ball = spawnBall(physics, 420, 300, 16);
-  fling(ball, 120, 0);
-  const bomb = spawnBomb(physics, 180, 560);
-  void bomb;
-  game.running = true;
-  for (let i = 0; i < 150; i += 1) game.step(STEP);
+  makeBeam(world, 746, 602, 834, 510, 'wood');
+  makeCrate(world, 700, 625, 46);
+  makeCrate(world, 900, 625, 46);
+  makeBeam(world, 420, 560, 520, 620, 'wood');
+  const ball = makeBall(world, 540, 220, 26);
+  flingPart(ball, 5.2, 1.2);
+  world.partsBuilt = 9;
+}
+
+// 3-flight: a two-wheeled cart with a crate aboard, launched off the left
+// bank so it sails over the chasm.
+function shotFlight(game) {
+  const world = game.world;
+  world.mode = 'run';
+  const wheelA = makeWheel(world, 500, 566, 22);
+  const wheelB = makeWheel(world, 584, 566, 22);
+  const crate = makeCrate(world, 542, 520, 46);
+  flingPart(wheelA, 4.5, -7);
+  flingPart(wheelB, 4.5, -7);
+  flingPart(crate, 4.5, -7);
+  makeCrate(world, 300, 625, 46);
+  makeCrate(world, 346, 625, 46);
+  makeBall(world, 180, 600, 15);
+  makeBeam(world, 380, 600, 470, 640, 'wood');
+  world.partsBuilt = 7;
+}
+
+// 4-build: a half-finished bridge across the chasm, a ghost beam mid-drag,
+// and the wood tool selected in the toolbar.
+function shotToolbar(game) {
+  const world = game.world;
+  world.mode = 'build';
+  game.ui.tool = toolById('wood');
+  makeBeam(world, 470, 612, 560, 648, 'wood');
+  makeBeam(world, 560, 648, 640, 618, 'wood');
+  makeBeam(world, 640, 618, 706, 640, 'wood');
+  makeCrate(world, 420, 625, 46);
+  makeCrate(world, 466, 625, 46);
+  makeBall(world, 340, 620, 15);
+  makeWheel(world, 980, 626, 22);
+  // The ghost preview: the player is dragging the next beam right now.
+  game.ui.dragging = true;
+  game.ui.dragStart = { x: 706, y: 640 };
+  game.ui.mouse = { x: 812, y: 596, down: true };
+  world.partsBuilt = 6;
+}
+
+const SHOTS = {
+  build: shotBuild,
+  collapse: shotCollapse,
+  flight: shotFlight,
+  toolbar: shotToolbar,
+};
+
+export function applyShot(game, name, seed) {
+  const build = SHOTS[name] ?? SHOTS.build;
+  void seed;
+  build(game);
+}
+
+export function shotNames() {
+  return Object.keys(SHOTS);
 }

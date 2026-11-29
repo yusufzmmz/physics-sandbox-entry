@@ -1,9 +1,10 @@
-// Tumbleworks — a tiny seeded random generator (mulberry32) so the screenshot scenes
-// and the demo builds play out the same way on every run for the same seed.
+// Tumbleworks — seeded random numbers.
+// One tiny deterministic generator (mulberry32) so a screenshot scene built
+// from a seed always comes out the same, run after run, machine after machine.
 
-export function makeRandom(seed) {
+export function createRng(seed) {
   let state = seed >>> 0;
-  return function random() {
+  return function next() {
     state |= 0;
     state = (state + 0x6d2b79f5) | 0;
     let t = Math.imul(state ^ (state >>> 15), 1 | state);
@@ -12,12 +13,14 @@ export function makeRandom(seed) {
   };
 }
 
-/** Integer in [min, max). */
-export function randomInt(random, min, max) {
-  return min + Math.floor(random() * (max - min));
+export function range(rng, min, max) {
+  return min + rng() * (max - min);
 }
 
-/** Pick one element of a list. */
-export function randomPick(random, list) {
-  return list[Math.floor(random() * list.length)];
+export function pick(rng, list) {
+  return list[Math.floor(rng() * list.length)];
+}
+
+export function chance(rng, probability) {
+  return rng() < probability;
 }

@@ -1,76 +1,142 @@
-// Tumbleworks — the yard itself: static terrain, the star, the basket and the pit,
-// plus the three challenge goals and how each one is checked. The terrain never
-// moves; the player's construction is what changes the yard.
+// Tumbleworks — the world: everything that exists in a scene, and the three
+// named challenges that give free play a goal. The world owns the ground
+// (two banks with a chasm between them), the parts, the particles, the wind,
+// and the score. Challenges are checked every step while the game runs.
 
-import { FIELD, TOOLBAR } from './config.js';
-import { makeSegment, setSegmentInside } from './physics.js';
+import { createRng } from './random.js';
+import {
+  GROUND_Y,
+  CHASM,
+  TOWER_STAR,
+  BASKET,
+  BRIDGE_TARGET,
+  SCORE,
+  WORLD_WIDTH,
+} from './config.js';
+import { makeBall } from './parts.js';
 
-export const GROUND_Y = 612;
-export const PIT = { x1: 560, x2: 830, y: GROUND_Y };
-export const STAR = { x: 300, y: 92, r: 26 };
-export const BASKET = { x: 1060, y: 486, w: 92, h: 76 };
-export const TEST_BALL = { x: 470, y: 120 };
-
-/** Lay the yard's static colliders into the physics world. */
-export function buildTerrain(physics) {
-  const segs = [];
-  // Ground left of the pit, the pit floor far below, ground right of the pit.
-  // insideSign: which side of each segment the yard is on (-1: the negative side of
-  // the segment's fixed normal, +1: the positive side). Every segment here has the
-  // yard on its negative side except the right wall.
-  const ground = (x1, y1, x2, y2) => setSegmentInside(makeSegment(x1, y1, x2, y2), -1);
-  segs.push(ground(0, GROUND_Y, PIT.x1, GROUND_Y));
-  segs.push(ground(PIT.x2, GROUND_Y, FIELD.width, GROUND_Y));
-  segs.push(ground(PIT.x1, GROUND_Y, PIT.x1, 700));
-  segs.push(ground(PIT.x2, 700, PIT.x2, GROUND_Y));
-  segs.push(ground(PIT.x1, 700, PIT.x2, 700));
-  // Left wall and right wall keep runaway parts inside the yard.
-  segs.push(ground(0, 0, 0, GROUND_Y));
-  segs.push(setSegmentInside(makeSegment(FIELD.width, 0, FIELD.width, GROUND_Y), 1));
-  // The launch ramp on the right, and the high shelf the basket sits on.
-  segs.push(ground(880, GROUND_Y, 1010, 520));
-  segs.push(ground(1010, 520, 1120, 520));
-  // A small step platform on the left for stacking practice.
-  segs.push(ground(120, 520, 240, 520));
-  segs.push(ground(120, 520, 120, GROUND_Y));
-  for (const seg of segs) physics.addSegment(seg);
-  return segs;
+export function createWorld(seed = 1) {
+  return {
+    seed,
+    rng: createRng(seed),
+    time: 0,
+    points: [],
+    links: [],
+    circles: [],
+    parts: [],
+    particles: [],
+    events: [],
+    ground: [
+      { x0: 0, x1: CHASM.x0, y: GROUND_Y },
+      { x0: CHASM.x1, x1: WORLD_WIDTH, y: GROUND_Y },
+    ],
+    mode: 'build', // 'build' pauses physics, 'run' lets it live
+    gravityOn: true,
+    gravityScale: 1,
+    windOn: false,
+    wind: 0,
+    shake: 0,
+    score: 0,
+    partsBuilt: 0,
+    challenges: {
+      tower: { name: 'Tower', done: false, hint: 'Touch the golden star' },
+      bridge: { name: 'Bridge', done: false, hint: 'Roll the test ball across' },
+      basket: { name: 'Basket', done: false, hint: 'Land a ball in the basket' },
+    },
+    banner: null,
+    bannerUntil: 0,
+    testBall: null,
+  };
 }
 
-/** Does any ball, wheel or crate centre touch the star? */
-export function starTouched(physics) {
-  for (const part of physics.parts) {
-    for (const p of part.particles) {
-      if (Math.hypot(p.x - STAR.x, p.y - STAR.y) < STAR.r + 10) return true;
+// A fresh scene: the chasm, the star, the basket, and nothing built yet.
+export function resetWorld(world) {
+  const fresh = createWorld(world.seed);
+  Object.assign(world, fresh);
+}
+
+export function showBanner(world, text, seconds = 3) {
+  world.banner = text;
+  world.bannerUntil = world.time + seconds * 60;
+}
+
+// The test ball for the Bridge challenge: dropped on the left bank so the
+// player can roll it over whatever they built.
+export function spawnTestBall(world) {
+  if (world.testBall && !world.testBall.circles[0]?.gone) return world.testBall;
+  const ball = makeBall(world, 120, 120, 16);
+  world.testBall = ball;
+  return ball;
+}
+
+function highestBuiltPoint(world) {
+  let top = Infinity;
+  for (const p of world.points) {
+    if (p.invMass === 0) continue;
+    if (p.y < top) top = p.y;
+  }
+  return top;
+}
+
+function ballInBasket(world) {
+  for (const c of world.circles) {
+    if (c.kind !== 'ball') continue;
+    if (
+      c.x > BASKET.x - BASKET.width / 2 &&
+      c.x < BASKET.x + BASKET.width / 2 &&
+      c.y > BASKET.y - 10 &&
+      c.y < BASKET.y + BASKET.height
+    ) {
+      return true;
     }
   }
   return false;
 }
 
-/** Has a test ball (or any ball) reached the far side of the pit at ground level? */
-export function bridgeCrossed(physics) {
-  for (const part of physics.parts) {
-    if (part.kind !== 'ball' && part.kind !== 'wheel') continue;
-    const p = part.particles[0];
-    if (p.x > PIT.x2 + 30 && p.y > GROUND_Y - 60 && Math.abs(p.y - p.py) < 4) return true;
-  }
-  return false;
+function testBallCrossed(world) {
+  const ball = world.testBall?.circles[0];
+  if (!ball || ball.gone) return false;
+  return ball.x > BRIDGE_TARGET.x0 && ball.y > GROUND_Y - 80;
 }
 
-/** Is a ball resting inside the basket? */
-export function basketScored(physics) {
-  for (const part of physics.parts) {
-    if (part.kind !== 'ball') continue;
-    const p = part.particles[0];
-    const insideX = p.x > BASKET.x - BASKET.w / 2 && p.x < BASKET.x + BASKET.w / 2;
-    const insideY = p.y > BASKET.y - 20 && p.y < BASKET.y + BASKET.h;
-    const slow = Math.hypot(p.x - p.px, p.y - p.py) < 3;
-    if (insideX && insideY && slow) return true;
+// Checked every step while running. A finished challenge pays points once
+// and raises a banner, so the player sees the result of their construction.
+export function checkChallenges(world) {
+  const done = [];
+  const ch = world.challenges;
+  if (!ch.tower.done && highestBuiltPoint(world) <= TOWER_STAR.y + TOWER_STAR.radius) {
+    ch.tower.done = true;
+    world.score += SCORE.tower;
+    showBanner(world, 'TOWER COMPLETE! Your tower touched the golden star  +300');
+    done.push('tower');
   }
-  return false;
+  if (!ch.bridge.done && testBallCrossed(world)) {
+    ch.bridge.done = true;
+    world.score += SCORE.bridge;
+    showBanner(world, 'BRIDGE COMPLETE! The test ball rolled across the chasm  +300');
+    done.push('bridge');
+  }
+  if (!ch.basket.done && ballInBasket(world)) {
+    ch.basket.done = true;
+    world.score += SCORE.basket;
+    showBanner(world, 'BASKET! Nothing but net  +300');
+    done.push('basket');
+  }
+  return done;
 }
 
-/** The toolbar sits below the field; play happens above it. */
-export function isInPlayArea(x, y) {
-  return y < TOOLBAR.y && y > 44 && x > 0 && x < FIELD.width;
+export function challengesDoneCount(world) {
+  return Object.values(world.challenges).filter((c) => c.done).length;
+}
+
+export function clearPlayerParts(world) {
+  world.points = [];
+  world.links = [];
+  world.circles = [];
+  world.parts = [];
+  world.particles = [];
+  world.testBall = null;
+  world.score = 0;
+  world.partsBuilt = 0;
+  for (const c of Object.values(world.challenges)) c.done = false;
 }
